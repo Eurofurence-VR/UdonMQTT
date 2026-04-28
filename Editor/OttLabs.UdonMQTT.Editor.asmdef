@@ -1,0 +1,14 @@
+{
+  "name": "OttLabs.UdonMQTT.Editor",
+  "references": ["VRC.Udon"],
+  "includePlatforms": ["Editor"],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "MQTTnet.dll",
+    "MQTTnet.Extensions.ManagedClient.dll",
+    "Newtonsoft.Json.dll",
+    "VRCSDK3.dll",
+    "VRCSDKBase.dll"
+  ],
+  "autoReferenced": false
+}

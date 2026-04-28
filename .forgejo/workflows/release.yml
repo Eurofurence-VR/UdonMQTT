@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract version
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install zip
+        run: sudo apt-get install -y zip jq
+
+      - name: Build ZIP
+        id: zip
+        run: |
+          PKG_NAME=$(jq -r '.name' package.json)
+          ZIP_NAME="${PKG_NAME}-${{ steps.ver.outputs.version }}.zip"
+          zip -r "$ZIP_NAME" . \
+            --exclude ".git/*" \
+            --exclude ".forgejo/*" \
+            --exclude ".gitignore"
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Create Forgejo release
+        id: release
+        run: |
+          RESPONSE=$(curl -sf -X POST \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Content-Type: application/json" \
+            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases" \
+            -d "{\"tag_name\":\"${{ github.ref_name }}\",\"name\":\"${{ github.ref_name }}\",\"draft\":false,\"prerelease\":false}")
+          echo "release_id=$(echo "$RESPONSE" | jq -r '.id')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload ZIP asset
+        run: |
+          curl -sf -X POST \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Content-Type: application/zip" \
+            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases/${{ steps.release.outputs.release_id }}/assets?name=${{ steps.zip.outputs.zip_name }}" \
+            --data-binary "@${{ steps.zip.outputs.zip_name }}"
