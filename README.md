@@ -1,6 +1,6 @@
 # UdonMQTT
 
-MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world — commands leave via the Unity log file, messages arrive via keyboard stream injection — with a full in-Editor driver for testing without leaving Unity.
+MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world — commands leave via the Unity log file, messages arrive via keyboard stream — with a full in-Editor driver for testing without leaving Unity.
 
 ---
 
@@ -16,7 +16,7 @@ VRChat does not allow outbound network connections from Udon. UdonMQTT works aro
 - **Egress (Udon → Broker):** `UdonMQTTManager` writes structured commands to the Unity log (`Debug.Log`) using the `[UdonMQTT]` prefix. The helper app tails the Unity log file and executes the corresponding MQTT operations.
 - **Ingress (Broker → Udon):** The helper app types base64-encoded JSON into the VRChat window via keyboard simulation. `UdonMQTTManager` reads `Input.inputString` each frame, accumulates characters until a newline, then decodes and dispatches the message.
 
-This means the helper app must be running on the same machine as VRChat, with the VRChat window in focus (or focus-stealing enabled) for keyboard injection.
+This means the helper app must be running on the same machine as VRChat, with the VRChat window in focus (or focus-stealing enabled) for keyboard input.
 
 ---
 
@@ -24,9 +24,9 @@ This means the helper app must be running on the same machine as VRChat, with th
 
 | Component | Description |
 |---|---|
-| `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), reads keyboard-injected JSON (ingress), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
+| `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), reads keyboard-streamed JSON (ingress), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
 | `ModemLedController` (Udon) | Optional visual status display. Drives a shader-based modem LED panel and syncs LED state to all players. |
-| `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client. Connects to a real broker during Play Mode, intercepts `[UdonMQTT]` log lines, and injects responses directly into `UdonMQTTManager` — no helper app needed for testing. |
+| `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client. Connects to a real broker during Play Mode, intercepts `[UdonMQTT]` log lines, and sends responses directly into `UdonMQTTManager` — no helper app needed for testing. |
 | `UdonMQTT Manager.prefab` | Pre-configured prefab with `UdonMQTTManager` ready to drop into a scene. |
 | `UdonMQTT Modem.prefab` | Decorative modem prop with `ModemLedController` for in-world status visualization. |
 
@@ -48,7 +48,7 @@ Drop **UdonMQTT Manager.prefab** into your scene. Configure the inspector:
 
 ### 2. Run the helper app
 
-The helper app (`Y:\Git\UdonMQTT-VRPhone` or equivalent) must be configured with the same `managerWorldId` and MQTT broker credentials, and must be running with the VRChat window accessible for keyboard injection.
+The helper app (`Y:\Git\UdonMQTT-VRPhone` or equivalent) must be configured with the same `managerWorldId` and MQTT broker credentials, and must be running with the VRChat window accessible for keyboard input.
 
 ### 3. Authorization
 
@@ -71,8 +71,8 @@ Configure host, port, TLS, and credentials in the settings window. Settings are 
 | **Connection Flap** | Repeatedly force-drops and reconnects to stress-test reconnect handling in your subscriber scripts. Configurable drop count and connected duration. |
 | **Message Blackhole** | Silently discards all incoming MQTT messages before they reach Udon, without disconnecting. Useful for testing stale-state handling. |
 | **Ping Timeout Simulation** | Suppresses the editor's PING response so Udon never receives the session key. Simulates an unresponsive helper app or bridge timeout. |
-| **Manual JSON Inject** | Sends raw JSON directly into `UdonMQTTManager`, bypassing MQTT entirely. Quick-fill buttons for `msg`, `key`, `sub-ok`, and `unsub-ok` message types. |
-| **Test Publish** | Publishes a message to any topic from the editor. "Publish (no connection)" injects directly into Udon without going through the broker. |
+| **Manual JSON Send** | Sends raw JSON directly into `UdonMQTTManager`, bypassing MQTT entirely. Quick-fill buttons for `msg`, `key`, `sub-ok`, and `unsub-ok` message types. |
+| **Test Publish** | Publishes a message to any topic from the editor. "Publish (no connection)" sends directly into Udon without going through the broker. |
 | **Active Subscriptions** | Live view of all topic filters and their connection IDs. |
 
 The driver auto-reconnects with exponential backoff (2s–60s) on unexpected disconnection and resubscribes all active topics after reconnect.
@@ -164,7 +164,7 @@ All log lines start with `[UdonMQTT]`. The session key is a 16-character random 
 
 Topics and payloads are base64-encoded UTF-16 LE strings.
 
-### Inbound messages (helper → Udon, via keyboard injection)
+### Inbound messages (helper → Udon, via keyboard stream)
 
 Each message is a base64-encoded JSON object terminated by a newline character, typed into the VRChat window.
 
