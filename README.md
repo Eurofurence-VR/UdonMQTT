@@ -1,21 +1,22 @@
 # UdonMQTT
 
-MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world using a keyboard-stream protocol, with a full in-Editor driver for testing without leaving Unity.
+MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world — commands leave via the Unity log file, messages arrive via keyboard stream injection — with a full in-Editor driver for testing without leaving Unity.
 
 ---
 
 ## Architecture
 
 ```
-VRChat World (Udon)  ←keyboard stream→  Helper App  ←MQTT→  Broker
+VRChat World (Udon)  --log file-->  Helper App  ←MQTT→  Broker
+VRChat World (Udon)  <-keyboard--  Helper App
 ```
 
-VRChat does not allow outbound network connections from Udon. UdonMQTT works around this using two channels:
+VRChat does not allow outbound network connections from Udon. UdonMQTT works around this using two separate channels:
 
-- **Outbound (Udon → Broker):** `UdonMQTTManager` writes structured commands to the Unity log (`Debug.Log`) using the `[UdonMQTT]` prefix. The helper app tails the log and executes the corresponding MQTT operations.
-- **Inbound (Broker → Udon):** The helper app types base64-encoded JSON into the VRChat window via keyboard simulation. `UdonMQTTManager` reads `Input.inputString` each frame, accumulates characters until a newline, then decodes and dispatches the message.
+- **Egress (Udon → Broker):** `UdonMQTTManager` writes structured commands to the Unity log (`Debug.Log`) using the `[UdonMQTT]` prefix. The helper app tails the Unity log file and executes the corresponding MQTT operations.
+- **Ingress (Broker → Udon):** The helper app types base64-encoded JSON into the VRChat window via keyboard simulation. `UdonMQTTManager` reads `Input.inputString` each frame, accumulates characters until a newline, then decodes and dispatches the message.
 
-This means the helper app must be running on the same machine as VRChat, with the VRChat window in focus (or focus-stealing enabled).
+This means the helper app must be running on the same machine as VRChat, with the VRChat window in focus (or focus-stealing enabled) for keyboard injection.
 
 ---
 
@@ -23,7 +24,7 @@ This means the helper app must be running on the same machine as VRChat, with th
 
 | Component | Description |
 |---|---|
-| `UdonMQTTManager` (Udon) | Core runtime. Handles the keyboard bridge, ping/pong keepalive, connection lifecycle, and dispatches messages to subscriber scripts. |
+| `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), reads keyboard-injected JSON (ingress), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
 | `ModemLedController` (Udon) | Optional visual status display. Drives a shader-based modem LED panel and syncs LED state to all players. |
 | `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client. Connects to a real broker during Play Mode, intercepts `[UdonMQTT]` log lines, and injects responses directly into `UdonMQTTManager` — no helper app needed for testing. |
 | `UdonMQTT Manager.prefab` | Pre-configured prefab with `UdonMQTTManager` ready to drop into a scene. |
