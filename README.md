@@ -16,7 +16,7 @@ VRChat does not allow outbound network connections from Udon. UdonMQTT works aro
 - **Egress (Udon → Broker):** `UdonMQTTManager` writes structured commands to the Unity log (`Debug.Log`) using the `[UdonMQTT]` prefix. The helper app tails the Unity log file and executes the corresponding MQTT operations.
 - **Ingress (Broker → Udon):** The helper app types base64-encoded JSON into the VRChat window via keyboard simulation. `UdonMQTTManager` reads `Input.inputString` each frame, accumulates characters until a newline, then decodes and dispatches the message.
 
-This means the helper app must be running on the same machine as VRChat, with the VRChat window in focus (or focus-stealing enabled) for keyboard input.
+This means the helper app must be running on the same machine as VRChat.
 
 ---
 
@@ -48,7 +48,7 @@ Drop **UdonMQTT Manager.prefab** into your scene. Configure the inspector:
 
 ### 2. Run the helper app
 
-The helper app (`Y:\Git\UdonMQTT-VRPhone` or equivalent) must be configured with the same `managerWorldId` and MQTT broker credentials, and must be running with the VRChat window accessible for keyboard input.
+The helper app (`Y:\Git\UdonMQTT-VRPhone` or equivalent) must be configured with the same `managerWorldId` and MQTT broker credentials, and must be running on the same machine as VRChat.
 
 ### 3. Authorization
 
