@@ -16,7 +16,7 @@ jobs:
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Install zip
-        run: sudo apt-get install -y zip jq
+        run: apt-get install -y zip jq
 
       - name: Build ZIP
         id: zip
@@ -43,6 +43,12 @@ jobs:
         run: |
           curl -sf -X POST \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            -H "Content-Type: application/zip" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases/${{ steps.release.outputs.release_id }}/assets?name=${{ steps.zip.outputs.zip_name }}" \
-            --data-binary "@${{ steps.zip.outputs.zip_name }}"
+            -F "attachment=@${{ steps.zip.outputs.zip_name }}" \
+            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases/${{ steps.release.outputs.release_id }}/assets?name=${{ steps.zip.outputs.zip_name }}"
+
+      - name: Upload package.json asset
+        run: |
+          curl -sf -X POST \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            -F "attachment=@package.json" \
+            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases/${{ steps.release.outputs.release_id }}/assets?name=package.json"
