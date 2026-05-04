@@ -18,6 +18,23 @@ jobs:
       - name: Install zip
         run: apt-get install -y zip jq
 
+      - name: Strip serialized Udon program references
+        run: |
+          python3 - <<'EOF'
+          import os, re
+          pattern = re.compile(
+              r'serializedUdonProgramAsset: \{fileID: \d+, guid: [a-f0-9]+, type: \d+\}')
+          for root, _, files in os.walk('.'):
+              for f in files:
+                  if not f.endswith('.asset'): continue
+                  path = os.path.join(root, f)
+                  text = open(path, encoding='utf-8').read()
+                  new = pattern.sub('serializedUdonProgramAsset: {fileID: 0}', text)
+                  if new != text:
+                      open(path, 'w', encoding='utf-8').write(new)
+                      print(f'Stripped: {path}')
+          EOF
+
       - name: Build ZIP
         id: zip
         run: |
