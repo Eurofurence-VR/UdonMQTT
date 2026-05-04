@@ -1,6 +1,11 @@
 {
     "name": "OttLabs.UdonMQTT",
-    "references": [],
+    "references": [
+        "UdonSharp.Runtime",
+        "VRC.Udon",
+        "VRC.SDK3",
+        "VRC.SDKBase"
+    ],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,
