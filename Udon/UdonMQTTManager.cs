@@ -52,10 +52,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
     private bool debugMode = false; // Set to true to enable debug logs
     [SerializeField, Tooltip("Player names for which this script will be active")]
     private string[] whitelistedUsers = new string[] { "VR Phone", "EurofurenceVR" };
-    [SerializeField, Tooltip("Status display (Optional)")]
-    ModemLedController statusDisplay;
-
-    private bool statusDisplayAttached = false;
 
     // <summary>
     // Returns true if the given display name is in the whitelisted users list.
@@ -121,9 +117,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
             Debug.Log(DATA_PREFIX + " RESET");
             managerTopic = managerTopicPrefix + "/"  + _u_MD5Hash(Networking.LocalPlayer.displayName);
         }
-    
-        if (statusDisplay != null)
-            statusDisplayAttached = true;
     }
     // <summary>
     // Logs a RESET signal when the script is destroyed, so the helper program knows the session ended.
@@ -144,10 +137,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
             if (authorized)
             {
                 Networking.SetOwner(Networking.LocalPlayer, this.gameObject); // Set ownership to the local player if authorized
-                if (statusDisplayAttached) 
-                {
-                    statusDisplay._u_SetReady(true);
-                }
             }
             else
             {
@@ -164,11 +153,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
             if (authorized)
             {
                 _u_MQTTPublish(managerTopic , "{\"status\":\"offline\",\"activePlayer\":\"" + Networking.LocalPlayer.displayName + "\",\"managerWorldId\":\"" + managerWorldId + "\",\"time\":\"" + System.DateTime.Now.ToString("HH:mm:ss") + "\"}", false);
-                if (statusDisplayAttached)
-                {
-                    statusDisplay._u_SetOnline(false);
-                    statusDisplay._u_SetReady(false);
-                }
             }
         }
 
@@ -219,8 +203,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
                                         _u_MQTTPublish(managerTopicPrefix + "/" + managerWorldId + "/" + _u_MD5Hash(Networking.LocalPlayer.displayName) , statusResult.String, false);
                                     }
                                     
-                                    if (statusDisplayAttached) statusDisplay._u_SetOnline(true);
-        
                                     if (debugMode) Debug.Log(LOG_PREFIX + " Pong received. We are now online.");
         
                                     if (connectionLost)
@@ -320,10 +302,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
                     online = false;
 
                     connectionLost = true;
-                    if (statusDisplayAttached)
-                    {
-                        statusDisplay._u_SetOnline(false);
-                    }
                 }
             }
             

@@ -4,7 +4,8 @@
         "UdonSharp.Runtime",
         "VRC.Udon",
         "VRC.SDK3",
-        "VRC.SDKBase"
+        "VRC.SDKBase",
+        "VRC.Udon.Serialization.OdinSerializer"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

@@ -1,6 +1,6 @@
 {
   "name": "de.ott-labs.udonmqtt",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "displayName": "UdonMQTT",
   "description": "MQTT integration for VRChat worlds via UdonSharp. Includes an in-Editor MQTT client for live testing and an UdonSharp runtime manager for in-world MQTT connectivity.",
   "unity": "2022.3",
@@ -12,5 +12,5 @@
   "vpmDependencies": {
     "com.vrchat.worlds": ">=3.7.0"
   },
-  "url": "https://git.ott-labs.de/Eurofurence-VR/UdonMQTT/releases/download/v1.0.3/de.ott-labs.udonmqtt-1.0.3.zip"
+  "url": "https://git.ott-labs.de/Eurofurence-VR/udonmqtt/releases/download/v1.0.4/de.ott-labs.udonmqtt-1.0.4.zip"
 }
