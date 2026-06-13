@@ -11,12 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract version
-        id: ver
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Install zip
-        run: apt-get install -y zip jq
+      - name: Install tools
+        run: |
+          apt-get install -y zip jq
+          curl -fsSL https://dl.min.io/client/mc/release/linux-amd64/mc -o /usr/local/bin/mc
+          chmod +x /usr/local/bin/mc
 
       - name: Strip serialized Udon program references
         run: |
@@ -36,36 +35,43 @@ jobs:
           EOF
 
       - name: Build ZIP
-        id: zip
         run: |
-          PKG_NAME=$(jq -r '.name' package.json)
-          ZIP_NAME="${PKG_NAME}-${{ steps.ver.outputs.version }}.zip"
-          zip -r "$ZIP_NAME" . \
+          PKG=$(jq -r .name package.json)
+          VERSION="${GITHUB_REF_NAME#v}"
+          ZIP="${PKG}-${VERSION}.zip"
+          S3_URL="${{ vars.S3_ENDPOINT }}/${{ vars.S3_BUCKET }}/${PKG}/${VERSION}/${ZIP}"
+          # Point the shipped package.json at its public S3 download URL
+          jq --arg url "$S3_URL" '.url = $url' package.json > package.json.tmp && mv package.json.tmp package.json
+          zip -r "$ZIP" . \
             --exclude ".git/*" \
             --exclude ".forgejo/*" \
             --exclude ".gitignore"
-          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          {
+            echo "PKG=$PKG"
+            echo "VERSION=$VERSION"
+            echo "ZIP=$ZIP"
+            echo "S3_URL=$S3_URL"
+          } >> "$GITHUB_ENV"
 
       - name: Create Forgejo release
-        id: release
         run: |
-          RESPONSE=$(curl -sf -X POST \
+          curl -sf -X POST \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
             -H "Content-Type: application/json" \
             "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases" \
-            -d "{\"tag_name\":\"${{ github.ref_name }}\",\"name\":\"${{ github.ref_name }}\",\"draft\":false,\"prerelease\":false}")
-          echo "release_id=$(echo "$RESPONSE" | jq -r '.id')" >> "$GITHUB_OUTPUT"
+            -d "{\"tag_name\":\"${{ github.ref_name }}\",\"name\":\"${{ github.ref_name }}\",\"draft\":false,\"prerelease\":false}"
 
-      - name: Upload ZIP asset
+      - name: Upload package to S3
+        env:
+          S3_ENDPOINT:   ${{ vars.S3_ENDPOINT }}
+          S3_BUCKET:     ${{ vars.S3_BUCKET }}
+          S3_ACCESS_KEY: ${{ secrets.S3_ACCESS_KEY }}
+          S3_SECRET_KEY: ${{ secrets.S3_SECRET_KEY }}
         run: |
-          curl -sf -X POST \
-            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            -F "attachment=@${{ steps.zip.outputs.zip_name }}" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases/${{ steps.release.outputs.release_id }}/assets?name=${{ steps.zip.outputs.zip_name }}"
-
-      - name: Upload package.json asset
-        run: |
-          curl -sf -X POST \
-            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            -F "attachment=@package.json" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases/${{ steps.release.outputs.release_id }}/assets?name=package.json"
+          : "${S3_ACCESS_KEY:?S3_ACCESS_KEY secret is not set on the Forgejo org}"
+          : "${S3_SECRET_KEY:?S3_SECRET_KEY secret is not set on the Forgejo org}"
+          mc alias set ott "$S3_ENDPOINT" "$S3_ACCESS_KEY" "$S3_SECRET_KEY"
+          DEST="ott/${S3_BUCKET}/${PKG}/${VERSION}"
+          mc cp "$ZIP" "${DEST}/${ZIP}"
+          mc cp package.json "${DEST}/package.json"
+          echo "Uploaded ${ZIP} to ${S3_URL}"
