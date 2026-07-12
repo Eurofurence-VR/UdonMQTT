@@ -3,9 +3,6 @@ using UdonSharp;
 using UnityEngine;
 using VRC.SDKBase;
 using VRC.SDK3.Data;
-#if UNITY_EDITOR && !COMPILER_UDONSHARP
-using System.Reflection;
-#endif
 
 [
     UdonBehaviourSyncMode(BehaviourSyncMode.None),
@@ -16,19 +13,34 @@ public class UdonMQTTManager : UdonSharpBehaviour
     const int MAX_ACTIVE_CONNECTIONS = 256;
     const int MAX_USABLE_CONNECTIONS = 255;
     const float PING_INTERVAL_SECONDS = 10f;
-#if UNITY_EDITOR
-    const int PONG_TIMEOUT_FRAMES = 6000; // editor can hitch; ~10s at 60fps
-#else
-    const int PONG_TIMEOUT_FRAMES = 100;
-#endif
+    // Wall-clock pong timeout. Frame counting is fps-dependent and the keyboard channel
+    // throughput is fps-tied, so this must stay time-based. Sized to cover the worst
+    // legal line (solo 4 KB record ~ 5476 typed chars at 400 chars/s ~ 13 s) plus slack;
+    // re-derive if MaxMessageSizeBytes or MaxCharsPerSecond change in the bridge.
+    const float PONG_TIMEOUT_SECONDS = 15f;
     const string DATA_PREFIX = "[UdonMQTT]";
     const string LOG_PREFIX = "[UdonMQTTInfo]";
-    private const string BASE64_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="; // Valid Base64 Characters
+
+    // TB2 wire format limits (must match the bridge)
+    const int MAX_B64_LINE = 10920;         // 4096-byte record framed + base64, rounded up
+    const int MAX_RECORDS_PER_LINE = 64;    // armor; bridge default is 16
+    const int MAX_PAYLOAD_UNITS = 4096;     // payload length in UTF-16 code units
+    const int MAX_KEY_UNITS = 256;          // connection key length bound
 
     // Connections management
     UdonSharpBehaviour[] connectionRequesters;
     string connectionKey = "";
     bool[] connectionIsMQTT;
+
+    // TB2 decoder state (allocated once in _u_EnsureInit)
+    private int[] _b64Val;                  // 128-entry base64 LUT, -1 = skip (subsumes the old stray-char filter)
+    private char[] _decodeBuf;              // decoded container buffer (max 8190 chars for a MAX_B64_LINE line)
+
+    // TB2 observability. Public so editor tooling can read them; never serialized.
+    [NonSerialized] public int _linesCorrupt = 0;       // lines dropped at decode or parse stage
+    [NonSerialized] public int _recordsParsed = 0;      // valid records consumed (incl. records for empty slots)
+    [NonSerialized] public int _dbgLastConnId = -1;     // last data record's connection ID
+    [NonSerialized] public string _dbgLastPayload = ""; // last data record's payload
 
     // Status information
     private bool online = false;
@@ -40,7 +52,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     // Update loop
     float secondsSinceLastPing = 0;
     bool awaitingPong;
-    int framesSinceAwaitingPong;
+    float secondsSinceAwaitingPong = 0;
 
     [SerializeField, Tooltip("Which topic prefix should the manager use for status messages?")]
     private string managerTopicPrefix = "udonmqtt/manager";
@@ -63,8 +75,11 @@ public class UdonMQTTManager : UdonSharpBehaviour
     private string keyboardInput = ""; // Used to store keyboard input characters
 
 #if UNITY_EDITOR
-    // Editor injection bridge (works via UdonBehaviour SetProgramVariable + SendCustomEvent)
-    [NonSerialized] public string _editorInjectedJson;
+    // Editor injection bridge (works via UdonBehaviour SetProgramVariable + SendCustomEvent).
+    // Two levels: _editorInjectedLine feeds a decoded container into the record parser,
+    // _editorInjectedB64 feeds a base64 line through the full decode+parse path.
+    [NonSerialized] public string _editorInjectedLine;
+    [NonSerialized] public string _editorInjectedB64;
 
     [NonSerialized] public bool  editorOnline;
     [NonSerialized] public bool  editorAuthorized;
@@ -72,45 +87,94 @@ public class UdonMQTTManager : UdonSharpBehaviour
     [NonSerialized] public bool  editorConnectionLost;
     [NonSerialized] public bool  editorAwaitingPong;
     [NonSerialized] public float editorSecondsSinceLastPing;
-    [NonSerialized] public int   editorFramesSinceAwaitingPong;
+    [NonSerialized] public float editorSecondsSinceAwaitingPong;
 
     // <summary>
     // Copies internal runtime state into public editor-visible fields so the custom inspector can read them.
     // </summary>
     public void _u_EditorRefreshState()
     {
-        editorOnline                 = online;
-        editorAuthorized             = authorized;
-        editorKeyExchangeDone        = keyExchangeDone;
-        editorConnectionLost         = connectionLost;
-        editorAwaitingPong           = awaitingPong;
-        editorSecondsSinceLastPing   = secondsSinceLastPing;
-        editorFramesSinceAwaitingPong = framesSinceAwaitingPong;
+        editorOnline                  = online;
+        editorAuthorized              = authorized;
+        editorKeyExchangeDone         = keyExchangeDone;
+        editorConnectionLost          = connectionLost;
+        editorAwaitingPong            = awaitingPong;
+        editorSecondsSinceLastPing    = secondsSinceLastPing;
+        editorSecondsSinceAwaitingPong = secondsSinceAwaitingPong;
     }
 
     // <summary>
-    // Processes a JSON string injected from the editor via SetProgramVariable, then clears it.
-    // Allows the custom inspector to simulate incoming helper messages without a real connection.
+    // Injects a decoded TB2 container (record parser level), then clears it.
+    // Allows editor tooling to test the record parser without a real connection.
     // </summary>
-    public void _u_EditorConsumeInjectedJson()
+    public void _u_EditorConsumeInjectedLine()
     {
-        if (!string.IsNullOrEmpty(_editorInjectedJson))
+        if (_editorInjectedLine != null && _editorInjectedLine.Length != 0)
         {
-            _u_ProcessDecodedJson(_editorInjectedJson);
-            _editorInjectedJson = "";
+            _u_EnsureInit();
+            _u_DispatchLine(_editorInjectedLine);
+            _editorInjectedLine = "";
         }
     }
 
+    // <summary>
+    // Injects a raw base64 line (full decode + parse path), then clears it.
+    // Exercises exactly what the keyboard channel would deliver, minus Input.inputString.
+    // </summary>
+    public void _u_EditorConsumeInjectedB64()
+    {
+        if (_editorInjectedB64 != null && _editorInjectedB64.Length != 0)
+        {
+            _u_EnsureInit();
+            _u_ProcessB64Line(_editorInjectedB64);
+            _editorInjectedB64 = "";
+        }
+    }
 #endif
+
+    // <summary>
+    // Allocates the connection tables, the base64 LUT, and the decode buffer exactly once.
+    // Safe to call repeatedly; editor injection may run before Start() on an inactive object.
+    // </summary>
+    private void _u_EnsureInit()
+    {
+        if (connectionRequesters == null)
+        {
+            connectionRequesters = new UdonSharpBehaviour[MAX_ACTIVE_CONNECTIONS];
+            connectionIsMQTT = new bool[MAX_ACTIVE_CONNECTIONS];
+
+            _b64Val = new int[128];
+            for (int i = 0; i < 128; i++)
+            {
+                _b64Val[i] = -1;
+            }
+            for (int i = 0; i < 26; i++)
+            {
+                _b64Val[65 + i] = i;      // 'A'..'Z' -> 0..25
+                _b64Val[97 + i] = 26 + i; // 'a'..'z' -> 26..51
+            }
+            for (int i = 0; i < 10; i++)
+            {
+                _b64Val[48 + i] = 52 + i; // '0'..'9' -> 52..61
+            }
+            _b64Val[43] = 62; // '+'
+            _b64Val[47] = 63; // '/'
+            // '=' padding stays -1 and is skipped naturally.
+
+            // Sized from the line limit: MAX_B64_LINE chars decode to at most
+            // MAX_B64_LINE*6/8 bytes, and output chars never exceed input bytes.
+            _decodeBuf = new char[(MAX_B64_LINE * 6) / 8 + 2];
+        }
+    }
+
     // <summary>
     // Called when the script is loaded.
     // This is used to initialize the connection data arrays and reset the state of the helper.
     // </summary>
     void Start()
     {
-        connectionRequesters = new UdonSharpBehaviour[MAX_ACTIVE_CONNECTIONS];
-        connectionIsMQTT = new bool[MAX_ACTIVE_CONNECTIONS];
-    
+        _u_EnsureInit();
+
         if (IsUserWhitelisted(Networking.LocalPlayer.displayName))
         {
             authorized = true;
@@ -128,8 +192,8 @@ public class UdonMQTTManager : UdonSharpBehaviour
         }
     }
     // <summary>
-    // Starts the owner check loop if the user is authorized.
-    // Otherwise, it disables the object.
+    // Checks if the player is authorized upon joining the instance and sets the Owner
+    //  or deactivates the object otherwise.
     // </summary>
     public override void OnPlayerJoined(VRCPlayerApi player)
     {
@@ -148,7 +212,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     // </summary>
     public override void OnPlayerLeft(VRCPlayerApi player)
     {
-        if (player.isLocal) 
+        if (player.isLocal)
         {
             if (authorized)
             {
@@ -157,121 +221,335 @@ public class UdonMQTTManager : UdonSharpBehaviour
         }
 
     }
-    // <summary>
-    // Processes decoded JSON strings received from the helper program.
-    // </summary>
-    private void _u_ProcessDecodedJson(string decodedString)
-    {
-        if (authorized)
-        {
-            if (VRCJson.TryDeserializeFromJson(decodedString, out DataToken result))
-            {
-                if (result.TokenType == TokenType.DataDictionary)
-                {
-                    DataDictionary _dictionary = result.DataDictionary;
-        
-                    if (_dictionary.ContainsKey("T"))
-                    {
-                        string type = _dictionary["T"].String;
-        
-                        if (type == "k")
-                        {
-                            if (_dictionary.ContainsKey("d"))
-                            {
-                                string newConnectionKey = _dictionary["d"].String;
-                                if (connectionKey != newConnectionKey)
-                                {
-                                    connectionKey = newConnectionKey;
-                                    keyExchangeDone = true;
-                                    if (debugMode) Debug.Log(LOG_PREFIX + " New key received: " + connectionKey);
-                                }
-        
-                                if (online == false)
-                                {
-                                    online = true;
-                                    Debug.Log(DATA_PREFIX + " ONLINE");
-                                    // Status JSON so the helper app always sees the current session.
-                                    // managerID ties discovery messages to this specific VRChat world.
-                                    DataDictionary status = new DataDictionary();
-                                    status["status"] = "online";
-                                    status["activePlayer"] = Networking.LocalPlayer.displayName;
-                                    status["managerID"] = managerWorldId;
-                                    status["time"] = System.DateTime.Now.ToString("HH:mm:ss");
 
-                                    if (VRCJson.TrySerializeToJson(status, JsonExportType.Minify, out DataToken statusResult))
-                                    {
-                                        _u_MQTTPublish(managerTopicPrefix + "/" + managerWorldId + "/" + _u_MD5Hash(Networking.LocalPlayer.displayName) , statusResult.String, false);
-                                    }
-                                    
-                                    if (debugMode) Debug.Log(LOG_PREFIX + " Pong received. We are now online.");
-        
-                                    if (connectionLost)
-                                    {
-                                        if (debugMode) Debug.Log(LOG_PREFIX + " Recovering from lost connection.");
-                                        connectionLost = false;
-                                        for (int i = 0; i < MAX_USABLE_CONNECTIONS; i++)
-                                        {
-                                            if (connectionRequesters[i] != null)
-                                                connectionRequesters[i].SendCustomEventDelayedSeconds("_u_HelperReconnected", 1f);
-                                        }
-                                    }
-                                }
-        
-                                awaitingPong = false;
-                                framesSinceAwaitingPong = 0;
-                            }
-                        }
-                        else if (type == "u")
+    // <summary>
+    // Handles a received connection key (TB2 'k' record) — the helper's pong and key rotation.
+    // Same semantics as the old JSON T:"k" message: latch the key, mark online, notify
+    // waiting connections after a lost helper comes back.
+    // </summary>
+    private void _u_HandleKey(string newConnectionKey)
+    {
+        if (connectionKey != newConnectionKey)
+        {
+            connectionKey = newConnectionKey;
+            keyExchangeDone = true;
+            if (debugMode) Debug.Log(LOG_PREFIX + " New key received: " + connectionKey);
+        }
+
+        if (online == false)
+        {
+            online = true;
+            Debug.Log(DATA_PREFIX + " ONLINE");
+            // Status JSON so the helper app always sees the current session.
+            // managerID ties discovery messages to this specific VRChat world.
+            // Cold path (once per online transition) — JSON here is fine.
+            // LocalPlayer null-guard: editor injection can reach this without a player.
+            if (Networking.LocalPlayer != null)
+            {
+                DataDictionary status = new DataDictionary();
+                status["status"] = "online";
+                status["activePlayer"] = Networking.LocalPlayer.displayName;
+                status["managerID"] = managerWorldId;
+                status["time"] = System.DateTime.Now.ToString("HH:mm:ss");
+
+                if (VRCJson.TrySerializeToJson(status, JsonExportType.Minify, out DataToken statusResult))
+                {
+                    _u_MQTTPublish(managerTopicPrefix + "/" + managerWorldId + "/" + _u_MD5Hash(Networking.LocalPlayer.displayName) , statusResult.String, false);
+                }
+            }
+
+            if (debugMode) Debug.Log(LOG_PREFIX + " Pong received. We are now online.");
+
+            if (connectionLost)
+            {
+                if (debugMode) Debug.Log(LOG_PREFIX + " Recovering from lost connection.");
+                connectionLost = false;
+                for (int i = 0; i < MAX_USABLE_CONNECTIONS; i++)
+                {
+                    if (connectionRequesters[i] != null)
+                        connectionRequesters[i].SendCustomEventDelayedSeconds("_u_HelperReconnected", 1f);
+                }
+            }
+        }
+
+        awaitingPong = false;
+        secondsSinceAwaitingPong = 0;
+    }
+
+    // <summary>
+    // Decodes one typed base64 line into the TB2 container string and dispatches its records.
+    // Shared by the keyboard path and the editor base64 injection hook, so both run
+    // identical semantics. Oversized or undecodable lines are dropped and counted.
+    // </summary>
+    private void _u_ProcessB64Line(string b64Line)
+    {
+        if (b64Line.Length <= MAX_B64_LINE)
+        {
+            string decoded = _u_DecodeLine(b64Line);
+            if (decoded.Length != 0)
+            {
+                _u_DispatchLine(decoded);
+            }
+            else
+            {
+                _linesCorrupt++;
+                Debug.Log(DATA_PREFIX + " BADLINE d");
+            }
+        }
+        else
+        {
+            _linesCorrupt++;
+            Debug.Log(DATA_PREFIX + " BADLINE l");
+        }
+    }
+
+    // <summary>
+    // Streaming base64 + UTF-8 decoder: base64 chars fold into a 6-bit accumulator, each
+    // completed byte folds through UTF-8 sequence state, completed code points are written
+    // to the preallocated char buffer. One pass, no intermediate strings, one allocation.
+    // Non-base64 chars are skipped (the old stray-keystroke filter, for free via the LUT).
+    // Invalid UTF-8 (bad lead/continuation bytes, surrogate-range or out-of-range code
+    // points) is dropped without emitting, so a corrupt line can never hand invalid
+    // UTF-16 to consumers — the record length check downstream then fails the line safe.
+    // </summary>
+    private string _u_DecodeLine(string b64Line)
+    {
+        int acc = 0;      // base64 bit accumulator
+        int accBits = 0;  // bits currently in acc
+        int need = 0;     // outstanding UTF-8 continuation bytes
+        int cp = 0;       // code point under construction
+        int outLen = 0;
+        int inLen = b64Line.Length;
+
+        for (int i = 0; i < inLen; i++)
+        {
+            int ci = (int)b64Line[i];
+            if (ci < 128)
+            {
+                int v = _b64Val[ci];
+                if (v >= 0)
+                {
+                    acc = (acc << 6) | v;
+                    accBits += 6;
+                    if (accBits >= 8)
+                    {
+                        accBits -= 8;
+                        int b = (acc >> accBits) & 0xFF;
+
+                        if (need == 0)
                         {
-                            if (_dictionary.ContainsKey("i"))
+                            // Note: overlong UTF-8 encodings are accepted (not length-checked
+                            // per sequence class). Harmless: framing is positional, payloads
+                            // may legally contain any char, and the bridge only ever emits
+                            // canonical UTF-8 — overlongs can only appear under wire corruption.
+                            if (b < 0x80)
                             {
-                                int connectionID = (int)_dictionary["i"].Number;
-                                if (connectionRequesters[connectionID] != null)
-                                    connectionRequesters[connectionID].SendCustomEvent("_u_MQTTUnsubscribedTopic");
+                                _decodeBuf[outLen] = (char)b;
+                                outLen++;
                             }
-                        }
-                        else if (type == "s")
-                        {
-                            if (_dictionary.ContainsKey("i") && _dictionary.ContainsKey("d"))
+                            else if (b >= 0xC0 && b < 0xE0)
                             {
-                                int connectionID = (int)_dictionary["i"].Number;
-                                if (connectionRequesters[connectionID] != null)
-                                    connectionRequesters[connectionID].SendCustomEvent("_u_MQTTSubscribedTopic");
+                                cp = b & 0x1F;
+                                need = 1;
                             }
-                        }
-                        else if (type == "r")
-                        {
-                            if (_dictionary.ContainsKey("i") && _dictionary.ContainsKey("d"))
+                            else if (b >= 0xE0 && b < 0xF0)
                             {
-                                int connectionID = (int)_dictionary["i"].Number;
-                                if (connectionRequesters[connectionID] != null)
-                                    connectionRequesters[connectionID].SendCustomEvent("_u_MQTTResubscribedTopic");
+                                cp = b & 0x0F;
+                                need = 2;
                             }
-                        }
-                        else if (type == "m")
-                        {
-                            if (_dictionary.ContainsKey("i") && _dictionary.ContainsKey("d"))
+                            else if (b >= 0xF0 && b < 0xF8)
                             {
-                                int connectionID = (int)_dictionary["i"].Number;
-                                string mqttData = _dictionary["d"].String;
-                                if (connectionRequesters[connectionID] != null)
+                                cp = b & 0x07;
+                                need = 3;
+                            }
+                            // invalid lead byte: dropped
+                        }
+                        else
+                        {
+                            if (b >= 0x80 && b < 0xC0)
+                            {
+                                cp = (cp << 6) | (b & 0x3F);
+                                need--;
+                                if (need == 0)
                                 {
-                                    connectionRequesters[connectionID].SetProgramVariable("mqttData", mqttData);
-                                    connectionRequesters[connectionID].SendCustomEvent("_u_MQTTDataReceived");
+                                    if (cp >= 0x10000 && cp <= 0x10FFFF)
+                                    {
+                                        int t = cp - 0x10000;
+                                        _decodeBuf[outLen] = (char)(0xD800 + (t >> 10));
+                                        outLen++;
+                                        _decodeBuf[outLen] = (char)(0xDC00 + (t & 0x3FF));
+                                        outLen++;
+                                    }
+                                    else if (cp < 0xD800)
+                                    {
+                                        _decodeBuf[outLen] = (char)cp;
+                                        outLen++;
+                                    }
+                                    else if (cp >= 0xE000 && cp < 0x10000)
+                                    {
+                                        _decodeBuf[outLen] = (char)cp;
+                                        outLen++;
+                                    }
+                                    // surrogate-range or > 0x10FFFF: dropped
+                                }
+                            }
+                            else
+                            {
+                                // Broken sequence: drop it, including the current byte (a
+                                // lenient decoder would reprocess it as a new lead byte).
+                                // Corruption-only; the record gates fail the line either way.
+                                need = 0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return new string(_decodeBuf, 0, outLen);
+    }
+
+    // <summary>
+    // Walks the TB2 container and dispatches each record:
+    //   m<connID>,<len>:<payload>;   data -> requester's _u_MQTTDataReceived
+    //   k<len>:<key>;                connection key / pong
+    //   s<id>; r<id>; u<id>;         subscribe / resubscribe / unsubscribe acks
+    // Every field is bounds-checked before use; the char at the computed record end must
+    // be ';' or the rest of the line is dropped and counted. Records validated before a
+    // corruption point stay dispatched (commit-as-you-validate; the tail is equivalent
+    // to a lost line on this QoS-0 channel). Records for empty slots are consumed and
+    // skipped so framing always advances.
+    // </summary>
+    private void _u_DispatchLine(string line)
+    {
+        int lineLen = line.Length;
+        int pos = 0;
+        int records = 0;
+        bool ok = true;
+
+        while (ok && pos < lineLen && records < MAX_RECORDS_PER_LINE)
+        {
+            char tag = line[pos];
+            if (tag == 'm')
+            {
+                ok = false;
+                int comma = line.IndexOf(',', pos + 1);
+                // First char of each numeric field must be a digit — rejects the sign /
+                // leading-whitespace leniency of int.TryParse. (Trailing whitespace inside
+                // a multi-digit field would still parse; corruption-only and fail-safe.)
+                if (comma > pos + 1 && comma <= pos + 4 && line[pos + 1] >= '0' && line[pos + 1] <= '9') // connID is 1-3 digits
+                {
+                    int colon = line.IndexOf(':', comma + 1);
+                    if (colon > comma + 1 && colon <= comma + 5 && line[comma + 1] >= '0' && line[comma + 1] <= '9') // len is 1-4 digits
+                    {
+                        int connId;
+                        int plen;
+                        if (int.TryParse(line.Substring(pos + 1, comma - pos - 1), out connId)
+                            && int.TryParse(line.Substring(comma + 1, colon - comma - 1), out plen))
+                        {
+                            // plen bound BEFORE computing the end index — keeps the add overflow-free
+                            if (connId >= 0 && connId < MAX_USABLE_CONNECTIONS && plen >= 0 && plen <= MAX_PAYLOAD_UNITS)
+                            {
+                                int end = colon + 1 + plen;
+                                if (end < lineLen && line[end] == ';')
+                                {
+                                    string payload = line.Substring(colon + 1, plen);
+                                    records++;
+                                    _recordsParsed++;
+                                    _dbgLastConnId = connId;
+                                    _dbgLastPayload = payload;
+                                    if (connectionRequesters[connId] != null)
+                                    {
+                                        connectionRequesters[connId].SetProgramVariable("mqttData", payload);
+                                        connectionRequesters[connId].SendCustomEvent("_u_MQTTDataReceived");
+                                    }
+                                    pos = end + 1;
+                                    ok = true;
                                 }
                             }
                         }
                     }
-                    else if (debugMode) Debug.LogError(LOG_PREFIX + " Invalid JSON data received: " + decodedString);
                 }
             }
+            else if (tag == 'k')
+            {
+                ok = false;
+                int colon = line.IndexOf(':', pos + 1);
+                if (colon > pos + 1 && colon <= pos + 4 && line[pos + 1] >= '0' && line[pos + 1] <= '9') // key length is 1-3 digits
+                {
+                    int klen;
+                    if (int.TryParse(line.Substring(pos + 1, colon - pos - 1), out klen))
+                    {
+                        if (klen >= 1 && klen <= MAX_KEY_UNITS)
+                        {
+                            int end = colon + 1 + klen;
+                            if (end < lineLen && line[end] == ';')
+                            {
+                                records++;
+                                _recordsParsed++;
+                                _u_HandleKey(line.Substring(colon + 1, klen));
+                                pos = end + 1;
+                                ok = true;
+                            }
+                        }
+                    }
+                }
+            }
+            else if (tag == 's' || tag == 'r' || tag == 'u')
+            {
+                ok = false;
+                int semi = line.IndexOf(';', pos + 1);
+                if (semi > pos + 1 && semi <= pos + 4 && line[pos + 1] >= '0' && line[pos + 1] <= '9') // connID is 1-3 digits
+                {
+                    int connId;
+                    if (int.TryParse(line.Substring(pos + 1, semi - pos - 1), out connId))
+                    {
+                        if (connId >= 0 && connId < MAX_USABLE_CONNECTIONS)
+                        {
+                            records++;
+                            _recordsParsed++;
+                            UdonSharpBehaviour requester = connectionRequesters[connId];
+                            if (requester != null)
+                            {
+                                if (tag == 's') requester.SendCustomEvent("_u_MQTTSubscribedTopic");
+                                else if (tag == 'r') requester.SendCustomEvent("_u_MQTTResubscribedTopic");
+                                else requester.SendCustomEvent("_u_MQTTUnsubscribedTopic");
+                            }
+                            pos = semi + 1;
+                            ok = true;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                ok = false;
+            }
+        }
+
+        if (ok)
+        {
+            if (pos < lineLen)
+            {
+                // Record-cap armor tripped with data remaining — treat as corrupt.
+                _linesCorrupt++;
+                Debug.Log(DATA_PREFIX + " BADLINE r");
+            }
+        }
+        else
+        {
+            _linesCorrupt++;
+            Debug.Log(DATA_PREFIX + " BADLINE p");
+            if (debugMode) Debug.LogError(LOG_PREFIX + " Corrupt record at pos " + pos + " in line: " + line);
         }
     }
 
-
     // <summary>
-    // Handles ping/pong keepalive, detects connection loss, and reads base64-encoded JSON
-    // arriving character-by-character via the keyboard input stream from the helper program.
+    // Handles ping/pong keepalive, detects connection loss, and reads base64-encoded TB2
+    // container lines arriving character-by-character via the keyboard input stream.
+    // Runs every rendered frame — Input.inputString is a one-frame snapshot, any slower
+    // cadence silently drops characters. The bridge terminates lines with '\n'; a real
+    // Enter keypress arrives as '\r', accepting both bounds stray human input to one line.
     // </summary>
     void Update()
     {
@@ -289,14 +567,14 @@ public class UdonMQTTManager : UdonSharpBehaviour
                 secondsSinceLastPing = 0;
                 awaitingPong = true;
             }
-            
+
             if (awaitingPong)
             {
-                // Measure time since ping response in number of frames, as the response should be 
-                // nearly instantaneous.  VRChat may lag and drop connection for a while, but the
-                // helper program never should.  If VRChat is running successfully and pong isn't
-                // received, its safe to assume the connection is dead.
-                if (++framesSinceAwaitingPong > PONG_TIMEOUT_FRAMES && online)
+                // Wall-clock timeout: VRChat may lag, but the helper never should. If no
+                // pong arrives within the window (sized for the longest legal line that
+                // can occupy the channel), the connection is considered dead.
+                secondsSinceAwaitingPong += Time.deltaTime;
+                if (secondsSinceAwaitingPong > PONG_TIMEOUT_SECONDS && online)
                 {
                     Debug.LogError(LOG_PREFIX + " Pong timeout. We are now offline.");
                     online = false;
@@ -304,17 +582,15 @@ public class UdonMQTTManager : UdonSharpBehaviour
                     connectionLost = true;
                 }
             }
-            
+
             foreach (char c in Input.inputString)
             {
-                if ((c == '\n')) // enter/return
+                if (c == '\n' || c == '\r') // bridge posts '\n'; a human Enter arrives as '\r'
                 {
                     if (keyboardInput.Length != 0)
                     {
                         if (debugMode) Debug.Log("Keyboard Debug (coded): " + keyboardInput);
-                        string decodedString = _u_DecodeBase64(_u_FilterBase64(keyboardInput));
-                        if (debugMode) Debug.Log("Keyboard Debug (decoded): " + decodedString);
-                        _u_ProcessDecodedJson(decodedString);
+                        _u_ProcessB64Line(keyboardInput);
                         keyboardInput = "";
                     }
                 }
@@ -355,11 +631,11 @@ public class UdonMQTTManager : UdonSharpBehaviour
     public bool _u_MQTTResubscribe(int connectionID, string topic)
     {
         bool result = false;
-        if (authorized) 
+        if (authorized)
         {
             if (online && keyExchangeDone)
             {
-                if (connectionIsMQTT[connectionID] && connectionID >= 0)
+                if (connectionID >= 0 && connectionID < MAX_USABLE_CONNECTIONS && connectionIsMQTT[connectionID])
                 {
                     byte[] utf16Bytes = _u_EncodingUnicodeGetBytes(topic);
                     Debug.Log(DATA_PREFIX + " " + connectionKey + " RESUB" + " " + connectionID + " " + Convert.ToBase64String(utf16Bytes));
@@ -372,23 +648,28 @@ public class UdonMQTTManager : UdonSharpBehaviour
     }
     // <summary>
     // Subscribe connectionID to a topic.
+    // ID 255 is the helper/key slot and is never subscribable.
     // Example log: [UdonMQTT] 123456789 SUB 0 dGVzdC90b3BpYw==
     // </summary>
     public bool _u_MQTTSubscribe(int connectionID, string topic, UdonSharpBehaviour mqttObject)
     {
         bool result = false;
-        if (authorized) 
+        if (authorized)
         {
             if (online && keyExchangeDone)
             {
-                if (connectionRequesters[connectionID] == null && connectionID >= 0)
+                if (connectionID >= 0 && connectionID < MAX_USABLE_CONNECTIONS)
                 {
-                    connectionRequesters[connectionID] = mqttObject;
-                    connectionIsMQTT[connectionID] = true;
-                    byte[] utf16Bytes = _u_EncodingUnicodeGetBytes(topic);
-                    Debug.Log(DATA_PREFIX + " " + connectionKey + " SUB" + " " + connectionID + " " + Convert.ToBase64String(utf16Bytes));
-                    result = true;
+                    if (connectionRequesters[connectionID] == null)
+                    {
+                        connectionRequesters[connectionID] = mqttObject;
+                        connectionIsMQTT[connectionID] = true;
+                        byte[] utf16Bytes = _u_EncodingUnicodeGetBytes(topic);
+                        Debug.Log(DATA_PREFIX + " " + connectionKey + " SUB" + " " + connectionID + " " + Convert.ToBase64String(utf16Bytes));
+                        result = true;
+                    }
                 }
+                else Debug.LogError(LOG_PREFIX + " Subscribe error, connectionID: Argument out of range");
             }
         }
         return result;
@@ -404,21 +685,20 @@ public class UdonMQTTManager : UdonSharpBehaviour
         {
             if (online && keyExchangeDone)
             {
-                if (connectionID < 0 || connectionID >= MAX_USABLE_CONNECTIONS)
+                if (connectionID >= 0 && connectionID < MAX_USABLE_CONNECTIONS)
                 {
-                    Debug.LogError(LOG_PREFIX + " Unsubscribe error, connectionID: Argument out of range");
-                }
+                    if (connectionIsMQTT[connectionID])
+                    {
+                        Debug.Log(DATA_PREFIX + " " + connectionKey + " UNSUB" + " " + connectionID);
 
-                if (connectionIsMQTT[connectionID])
-                {
-                    Debug.Log(DATA_PREFIX + " " + connectionKey + " UNSUB" + " " + connectionID);
-
-                    // Clear existing data and wait for the full close midi response from the helper program.
-                    connectionRequesters[connectionID] = null;
-                    connectionIsMQTT[connectionID] = false;
-                    result = true;
+                        // Clear existing data and wait for the full close midi response from the helper program.
+                        connectionRequesters[connectionID] = null;
+                        connectionIsMQTT[connectionID] = false;
+                        result = true;
+                    }
+                    else Debug.Log(LOG_PREFIX + " Unsubscribe error: Provided connectionID isn't a MQTT connection.");
                 }
-                else Debug.Log(LOG_PREFIX + " Unsubscribe error: Provided connectionID isn't a MQTT connection.");
+                else Debug.LogError(LOG_PREFIX + " Unsubscribe error, connectionID: Argument out of range");
             }
         }
         return result;
@@ -439,85 +719,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
             data[offset++] = (byte)((charUTF16 & 0xFF00) >> 8);
         }
         return data;
-    }
-    // <summary>
-    // Strips any characters from the input that are not valid Base64, preventing decode errors
-    // caused by stray keypresses or terminal control characters mixed into the keyboard stream.
-    // </summary>
-    private string _u_FilterBase64(string input)
-    {
-        string filtered = "";
-        foreach (char c in input)
-        {
-            if (BASE64_CHARACTERS.IndexOf(c) != -1) // Only allow Base64 characters
-            {
-                filtered += c;
-            }
-        }
-        return filtered;
-    }
-    // <summary>
-    // Decodes a Base64 string to a plain UTF-8 string.
-    // Operates on the binary level to avoid relying on System.Convert, which is unavailable in Udon.
-    // </summary>
-    public string _u_DecodeBase64(string input)
-    {
-        string binaryString = "";
-        string decodedString = "";
-
-        // Remove padding '=' characters
-        input = input.TrimEnd('=');
-
-        // Convert each Base64 character to its 6-bit binary equivalent
-        for (int i = 0; i < input.Length; i++)
-        {
-            int index = BASE64_CHARACTERS.IndexOf(input[i]);
-            if (index >= 0)
-            {
-                binaryString += _u_ConvertToBinary(index, 6);
-            }
-        }
-
-        // Convert binary string to ASCII characters (8-bit per char)
-        for (int i = 0; i < binaryString.Length; i += 8)
-        {
-            if (i + 8 > binaryString.Length)
-                break;
-
-            string byteString = binaryString.Substring(i, 8);
-            char decodedChar = (char)_u_ConvertToInt(byteString);
-            decodedString += decodedChar;
-        }
-
-        return decodedString;
-    }
-    // <summary>
-    // Converts an integer to a binary string of exactly bitLength digits, zero-padded on the left.
-    // Used by _u_DecodeBase64 to expand each Base64 character into its 6-bit representation.
-    // </summary>
-    private string _u_ConvertToBinary(int value, int bitLength)
-    {
-        string binary = "";
-        for (int i = 0; i < bitLength; i++)
-        {
-            binary = ((value % 2 == 1) ? "1" : "0") + binary;
-            value /= 2;
-        }
-        return binary;
-    }
-
-    // <summary>
-    // Converts a binary string (e.g. "01001000") to its integer value.
-    // Used by _u_DecodeBase64 to turn 8-bit groups back into characters.
-    // </summary>
-    private int _u_ConvertToInt(string binary)
-    {
-        int value = 0;
-        for (int i = 0; i < binary.Length; i++)
-        {
-            value = (value << 1) + (binary[i] == '1' ? 1 : 0);
-        }
-        return value;
     }
 
     // <summary>
