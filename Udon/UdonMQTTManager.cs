@@ -548,8 +548,8 @@ public class UdonMQTTManager : UdonSharpBehaviour
     // Handles ping/pong keepalive, detects connection loss, and reads base64-encoded TB2
     // container lines arriving character-by-character via the keyboard input stream.
     // Runs every rendered frame — Input.inputString is a one-frame snapshot, any slower
-    // cadence silently drops characters. The bridge terminates lines with '\n'; a real
-    // Enter keypress arrives as '\r', accepting both bounds stray human input to one line.
+    // cadence silently drops characters. The bridge terminates lines with '|' (a plain
+    // text char, so no Enter presses ever reach VRChat); '|' is the only terminator.
     // </summary>
     void Update()
     {
@@ -585,7 +585,12 @@ public class UdonMQTTManager : UdonSharpBehaviour
 
             foreach (char c in Input.inputString)
             {
-                if (c == '\n' || c == '\r') // bridge posts '\n'; a human Enter arrives as '\r'
+                // '|' is the bridge's line delimiter: printable ASCII outside the base64
+                // alphabet with no key/UI meaning in VRChat — unlike Enter it can never
+                // submit anything even if a text field has focus. It is the ONLY
+                // terminator; stray '\n'/'\r' (human Enter) are non-base64 chars and get
+                // skipped by the decoder LUT like any other stray keystroke.
+                if (c == '|')
                 {
                     if (keyboardInput.Length != 0)
                     {
