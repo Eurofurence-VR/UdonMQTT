@@ -466,6 +466,14 @@ public static class UdonMQTTEditorDriver
 
                     var payload = DecodeTextPayload(payloadBytes);
 
+                    // Mirror the bridge's size gate: the world rejects plen > 4096, and an
+                    // oversized record would read as line corruption there, not as a drop.
+                    if (payload.Length > 4096)
+                    {
+                        Debug.LogWarning($"{LOG_PREFIX} Dropping oversized message on {topic} ({payload.Length} UTF-16 units > 4096).");
+                        return;
+                    }
+
                     int[] ids;
                     lock (_lock)
                     {
