@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text;
-using Newtonsoft.Json;
 using UnityEditor;
 using UnityEngine;
 using MQTTnet;
@@ -206,9 +205,19 @@ public static class UdonMQTTEditorDriver
         }
     }
 
+    // ── TB2 record framing (mirrors the bridge encoder; len = UTF-16 code units) ──
+    internal static string FrameData(int connectionId, string payload) =>
+        "m" + connectionId + "," + (payload ?? "").Length + ":" + payload + ";";
+
+    internal static string FrameKey(string key) =>
+        "k" + key.Length + ":" + key + ";";
+
+    internal static string FrameAck(char tag, int connectionId) =>
+        tag.ToString() + connectionId + ";";
+
     // ── Key / payload helpers ─────────────────────────────────────────────────
     private static bool SendKeyToWorld() =>
-        SendJsonToWorld(new { T = "k", d = _connectionKey });
+        SendRecordToWorld(FrameKey(_connectionKey));
 
     private static bool TopicFilterMatches(string filter, string topic)
     {
@@ -321,7 +330,7 @@ public static class UdonMQTTEditorDriver
                                     .Build();
                                 _client.SubscribeAsync(filter);
                             }
-                            SendJsonToWorld(new { T = (cmd == "SUB" ? "s" : "r"), i = subId, d = topic });
+                            SendRecordToWorld(FrameAck(cmd == "SUB" ? 's' : 'r', subId));
                             Debug.Log($"{LOG_PREFIX} Subscribed id={subId} topic={topic}.");
                         };
                     }
@@ -341,7 +350,7 @@ public static class UdonMQTTEditorDriver
                         if (!string.IsNullOrEmpty(topic) && _client != null && _client.IsConnected)
                             _client.UnsubscribeAsync(topic);
 
-                        SendJsonToWorld(new { T = "u", i = unsubId });
+                        SendRecordToWorld(FrameAck('u', unsubId));
                     };
                     return;
 
@@ -474,7 +483,7 @@ public static class UdonMQTTEditorDriver
                     }
 
                     foreach (var id in ids)
-                        SendJsonToWorld(new { T = "m", i = id, d = payload });
+                        SendRecordToWorld(FrameData(id, payload));
                 };
 
                 return System.Threading.Tasks.Task.CompletedTask;
@@ -718,34 +727,35 @@ public static class UdonMQTTEditorDriver
     }
 
     // ── Editor → World injection ──────────────────────────────────────────────
-    private static bool SendJsonToWorld(object obj)
+    private static bool SendRecordToWorld(string record)
     {
-        var json = JsonConvert.SerializeObject(obj);
-        if (TryInjectDecodedJson(json)) return true;
+        if (TryInjectLine(record)) return true;
         Debug.LogWarning($"{LOG_PREFIX} Could not inject into UdonMQTTManager.");
         return false;
     }
 
-    private static bool TryInjectDecodedJson(string decodedJson)
+    /// <summary>Injects a decoded TB2 container into the manager's record parser.</summary>
+    private static bool TryInjectLine(string container)
+    {
+        return TryInject("_editorInjectedLine", "_u_EditorConsumeInjectedLine", container);
+    }
+
+    /// <summary>Injects a base64 line through the manager's full decode + parse path.</summary>
+    private static bool TryInjectB64(string b64Line)
+    {
+        return TryInject("_editorInjectedB64", "_u_EditorConsumeInjectedB64", b64Line);
+    }
+
+    private static bool TryInject(string field, string eventName, string value)
     {
         if (!EditorApplication.isPlaying) return false;
         try
         {
-            var udonBehaviours = UnityEngine.Object.FindObjectsOfType<VRC.Udon.UdonBehaviour>(true);
-            if (udonBehaviours == null || udonBehaviours.Length == 0) return false;
-
-            VRC.Udon.UdonBehaviour best = null;
-            foreach (var ub in udonBehaviours)
-            {
-                if (ub == null) continue;
-                if (!ub.gameObject.scene.IsValid() || !ub.gameObject.scene.isLoaded) continue;
-                if (ub.gameObject.name == "UdonMQTT Manager") { best = ub; break; }
-                if (best == null && ub.isActiveAndEnabled) best = ub;
-            }
-
+            // Exact-name match only — never inject into an arbitrary UdonBehaviour.
+            var best = FindManagerBehaviour();
             if (best == null) return false;
-            best.SetProgramVariable("_editorInjectedJson", decodedJson);
-            best.SendCustomEvent("_u_EditorConsumeInjectedJson");
+            best.SetProgramVariable(field, value);
+            best.SendCustomEvent(eventName);
             return true;
         }
         catch (Exception ex)
@@ -753,6 +763,19 @@ public static class UdonMQTTEditorDriver
             Debug.LogWarning($"{LOG_PREFIX} Inject-to-UdonBehaviour failed: {ex.GetBaseException().Message}");
             return false;
         }
+    }
+
+    private static VRC.Udon.UdonBehaviour FindManagerBehaviour()
+    {
+        var udonBehaviours = UnityEngine.Object.FindObjectsOfType<VRC.Udon.UdonBehaviour>(true);
+        if (udonBehaviours == null) return null;
+        foreach (var ub in udonBehaviours)
+        {
+            if (ub == null) continue;
+            if (!ub.gameObject.scene.IsValid() || !ub.gameObject.scene.isLoaded) continue;
+            if (ub.gameObject.name == "UdonMQTT Manager") return ub;
+        }
+        return null;
     }
 
     // ── Settings window ────────────────────────────────────────────────────────
@@ -781,7 +804,8 @@ public static class UdonMQTTEditorDriver
         // Scenario testing
         private bool   _showScenarios  = true;
         private int    _flapDropCount  = 3;
-        private string _manualJson     = "{\"T\":\"m\",\"i\":0,\"d\":\"hello\"}";
+        private string _manualContainer = "m0,5:hello;";
+        private bool   _manualAsB64;
         private int    _injectSubId;
         private string _injectPayload  = "hello";
         private bool   _showManualInject = true;
@@ -1056,24 +1080,30 @@ public static class UdonMQTTEditorDriver
 
                 EditorGUILayout.Space(8);
 
-                // ── Manual JSON Inject ────────────────────────────────────────
-                _showManualInject = EditorGUILayout.Foldout(_showManualInject, "Manual JSON Inject", true);
+                // ── Manual Container Inject (TB2) ─────────────────────────────
+                _showManualInject = EditorGUILayout.Foldout(_showManualInject, "Manual Container Inject", true);
                 if (_showManualInject)
                 {
                     using (new EditorGUI.IndentLevelScope())
                     {
                         EditorGUILayout.HelpBox(
-                            "Injects raw JSON directly into UdonMQTTManager, bypassing MQTT entirely.",
+                            "Injects a TB2 container (m<id>,<len>:<payload>; records) directly into " +
+                            "UdonMQTTManager, bypassing MQTT entirely. \"As base64\" runs the full " +
+                            "decode path instead of the record parser only.",
                             MessageType.None);
-                        _manualJson = EditorGUILayout.TextArea(_manualJson, GUILayout.Height(52));
+                        _manualContainer = EditorGUILayout.TextArea(_manualContainer, GUILayout.Height(52));
+                        _manualAsB64 = EditorGUILayout.ToggleLeft("Treat as base64 line (full decode path)", _manualAsB64);
 
                         using (new EditorGUI.DisabledScope(
-                            !EditorApplication.isPlaying || string.IsNullOrWhiteSpace(_manualJson)))
+                            !EditorApplication.isPlaying || string.IsNullOrWhiteSpace(_manualContainer)))
                         {
-                            if (GUILayout.Button("Inject JSON"))
+                            if (GUILayout.Button(_manualAsB64 ? "Inject Base64 Line" : "Inject Container"))
                             {
-                                if (TryInjectDecodedJson(_manualJson))
-                                    Debug.Log($"{LOG_PREFIX} [Manual] Injected: {_manualJson}");
+                                bool injected = _manualAsB64
+                                    ? TryInjectB64(_manualContainer)
+                                    : TryInjectLine(_manualContainer);
+                                if (injected)
+                                    Debug.Log($"{LOG_PREFIX} [Manual] Injected: {_manualContainer}");
                                 else
                                     Debug.LogWarning($"{LOG_PREFIX} [Manual] Inject failed — UdonMQTTManager not found.");
                             }
@@ -1081,18 +1111,25 @@ public static class UdonMQTTEditorDriver
 
                         EditorGUILayout.Space(4);
 
-                        // Quick-fill buttons for common message types
+                        // Quick-fill buttons for common record types
                         EditorGUILayout.LabelField("Quick fill:", EditorStyles.miniLabel);
                         using (new EditorGUILayout.HorizontalScope())
                         {
                             if (GUILayout.Button("msg", EditorStyles.miniButton))
-                                _manualJson = $"{{\"T\":\"m\",\"i\":{_injectSubId},\"d\":\"{_injectPayload}\"}}";
+                                _manualContainer = FrameData(_injectSubId, _injectPayload);
                             if (GUILayout.Button("key", EditorStyles.miniButton))
-                                _manualJson = $"{{\"T\":\"k\",\"d\":\"{_connectionKey}\"}}";
+                                _manualContainer = FrameKey(_connectionKey);
                             if (GUILayout.Button("sub-ok", EditorStyles.miniButton))
-                                _manualJson = $"{{\"T\":\"s\",\"i\":{_injectSubId},\"d\":\"test/topic\"}}";
+                                _manualContainer = FrameAck('s', _injectSubId);
                             if (GUILayout.Button("unsub-ok", EditorStyles.miniButton))
-                                _manualJson = $"{{\"T\":\"u\",\"i\":{_injectSubId}}}";
+                                _manualContainer = FrameAck('u', _injectSubId);
+                            if (GUILayout.Button("16-batch", EditorStyles.miniButton))
+                            {
+                                var sb = new StringBuilder();
+                                for (int i = 0; i < 16; i++)
+                                    sb.Append(FrameData(_injectSubId, _injectPayload + "-" + i));
+                                _manualContainer = sb.ToString();
+                            }
                         }
 
                         EditorGUILayout.Space(6);
@@ -1117,7 +1154,7 @@ public static class UdonMQTTEditorDriver
                         {
                             if (GUILayout.Button("Inject Message"))
                             {
-                                SendJsonToWorld(new { T = "m", i = _injectSubId, d = _injectPayload });
+                                SendRecordToWorld(FrameData(_injectSubId, _injectPayload));
                                 Debug.Log($"{LOG_PREFIX} [Inject] id={_injectSubId} payload={_injectPayload}");
                             }
                         }
@@ -1210,9 +1247,21 @@ public static class UdonMQTTEditorDriver
 
                         if (GUILayout.Button("Publish (no connection)"))
                         {
-                            // Fires publish even when disconnected to test Udon's offline-queue behavior
+                            // Simulates a received message: routes to every ID subscribed to the topic
                             Debug.Log($"{LOG_PREFIX} [Simulate] Publish while disconnected → {_testTopic} : {_testPayload}");
-                            SendJsonToWorld(new { T = "m", i = -1, d = _testPayload });
+                            int[] ids;
+                            lock (_lock)
+                            {
+                                ids = _idsByTopic
+                                    .Where(kvp => TopicFilterMatches(kvp.Key, _testTopic) && kvp.Value != null)
+                                    .SelectMany(kvp => kvp.Value)
+                                    .Distinct()
+                                    .ToArray();
+                            }
+                            if (ids.Length == 0)
+                                Debug.LogWarning($"{LOG_PREFIX} [Simulate] No subscription matches '{_testTopic}' — nothing injected.");
+                            foreach (var id in ids)
+                                SendRecordToWorld(FrameData(id, _testPayload));
                         }
                     }
                 }
