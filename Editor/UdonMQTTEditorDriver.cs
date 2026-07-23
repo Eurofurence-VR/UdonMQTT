@@ -24,6 +24,48 @@ public static class UdonMQTTEditorDriver
     private const string PREF_PASS            = "UdonMQTT.Editor.Password";
     private const string PREF_ALLOW_UNTRUSTED = "UdonMQTT.Editor.AllowUntrusted";
 
+    // ── Per-project settings storage ──────────────────────────────────────────
+    // Settings live in EditorUserSettings (UserSettings/, per project, per user).
+    // Older driver versions used global EditorPrefs, which are shared across ALL
+    // Unity projects — a broker change in one project silently changed every
+    // other project's driver. Legacy values migrate on first access; the global
+    // keys are left untouched for projects still running the old driver.
+    private static string GetPrefString(string key, string fallback)
+    {
+        var v = EditorUserSettings.GetConfigValue(key);
+        if (v != null) return v;
+        var migrated = EditorPrefs.HasKey(key) ? EditorPrefs.GetString(key, fallback) : fallback;
+        EditorUserSettings.SetConfigValue(key, migrated);
+        return migrated;
+    }
+
+    private static void SetPrefString(string key, string value) =>
+        EditorUserSettings.SetConfigValue(key, value ?? "");
+
+    private static int GetPrefInt(string key, int fallback)
+    {
+        var v = EditorUserSettings.GetConfigValue(key);
+        if (v != null && int.TryParse(v, out var parsed)) return parsed;
+        var migrated = EditorPrefs.HasKey(key) ? EditorPrefs.GetInt(key, fallback) : fallback;
+        EditorUserSettings.SetConfigValue(key, migrated.ToString());
+        return migrated;
+    }
+
+    private static void SetPrefInt(string key, int value) =>
+        EditorUserSettings.SetConfigValue(key, value.ToString());
+
+    private static bool GetPrefBool(string key, bool fallback)
+    {
+        var v = EditorUserSettings.GetConfigValue(key);
+        if (v != null && bool.TryParse(v, out var parsed)) return parsed;
+        var migrated = EditorPrefs.HasKey(key) ? EditorPrefs.GetBool(key, fallback) : fallback;
+        EditorUserSettings.SetConfigValue(key, migrated.ToString());
+        return migrated;
+    }
+
+    private static void SetPrefBool(string key, bool value) =>
+        EditorUserSettings.SetConfigValue(key, value.ToString());
+
     private static IMqttClient _client;
     private static int         _clientGeneration; // incremented each time a new client is created
     private static bool        _connecting;
@@ -82,12 +124,14 @@ public static class UdonMQTTEditorDriver
 
     private static void LoadPrefs()
     {
-        if (!EditorPrefs.HasKey(PREF_HOST))            EditorPrefs.SetString(PREF_HOST, "127.0.0.1");
-        if (!EditorPrefs.HasKey(PREF_PORT))            EditorPrefs.SetInt(PREF_PORT, 1883);
-        if (!EditorPrefs.HasKey(PREF_TLS))             EditorPrefs.SetBool(PREF_TLS, false);
-        if (!EditorPrefs.HasKey(PREF_ALLOW_UNTRUSTED)) EditorPrefs.SetBool(PREF_ALLOW_UNTRUSTED, true);
-        if (!EditorPrefs.HasKey(PREF_USER))            EditorPrefs.SetString(PREF_USER, "");
-        if (!EditorPrefs.HasKey(PREF_PASS))            EditorPrefs.SetString(PREF_PASS, "");
+        // Touch every key once so legacy global-EditorPrefs values migrate into
+        // this project's EditorUserSettings at editor boot.
+        GetPrefString(PREF_HOST, "127.0.0.1");
+        GetPrefInt(PREF_PORT, 1883);
+        GetPrefBool(PREF_TLS, false);
+        GetPrefBool(PREF_ALLOW_UNTRUSTED, true);
+        GetPrefString(PREF_USER, "");
+        GetPrefString(PREF_PASS, "");
     }
 
     // ── Play-mode lifecycle ────────────────────────────────────────────────────
@@ -103,7 +147,7 @@ public static class UdonMQTTEditorDriver
         }
         else if (change == PlayModeStateChange.ExitingPlayMode)
         {
-            Disconnect(suppressFutureReconnects: true);
+            DisconnectInternal(suppressFutureReconnects: true);
             ResetSession();
         }
     }
@@ -158,12 +202,12 @@ public static class UdonMQTTEditorDriver
             }
         }
 
-        // Auto-reconnect countdown
+        // Auto-reconnect countdown (ConnectCore keeps the backoff counter intact)
         if (State == ConnectionState.Reconnecting && _reconnectAt >= 0
             && EditorApplication.timeSinceStartup >= _reconnectAt)
         {
             _reconnectAt = -1;
-            Connect();
+            ConnectCore();
         }
 
         // Flap test
@@ -386,7 +430,31 @@ public static class UdonMQTTEditorDriver
     }
 
     // ── MQTT connection ────────────────────────────────────────────────────────
-    private static void Connect()
+
+    /// <summary>Manual connect entry (settings window, MCP): resets the reconnect
+    /// backoff and supersedes any in-flight attempt so it always starts fresh with
+    /// the currently saved settings — including mid-Play-Mode settings changes.</summary>
+    internal static void Connect()
+    {
+        _suppressReconnect = false;
+        _reconnectAttempt  = 0;
+        _reconnectAt       = -1;
+
+        if (_connecting)
+        {
+            // Supersede a hung in-flight attempt (e.g. wrong TLS/host): bumping the
+            // generation makes its callbacks stale, so we can safely start over.
+            ++_clientGeneration;
+            var stale = _client;
+            _client     = null;
+            _connecting = false;
+            if (stale != null) { try { stale.Dispose(); } catch { } }
+        }
+
+        ConnectCore();
+    }
+
+    private static void ConnectCore()
     {
         if (_connecting) return;
 
@@ -401,12 +469,12 @@ public static class UdonMQTTEditorDriver
         State       = ConnectionState.Connecting;
         UdonMQTTEditorSettingsWindow.RepaintIfOpen();
 
-        var host           = EditorPrefs.GetString(PREF_HOST, "127.0.0.1");
-        var port           = EditorPrefs.GetInt(PREF_PORT, 1883);
-        var useTls         = EditorPrefs.GetBool(PREF_TLS, false);
-        var user           = EditorPrefs.GetString(PREF_USER, "");
-        var pass           = EditorPrefs.GetString(PREF_PASS, "");
-        var allowUntrusted = EditorPrefs.GetBool(PREF_ALLOW_UNTRUSTED, true);
+        var host           = GetPrefString(PREF_HOST, "127.0.0.1");
+        var port           = GetPrefInt(PREF_PORT, 1883);
+        var useTls         = GetPrefBool(PREF_TLS, false);
+        var user           = GetPrefString(PREF_USER, "");
+        var pass           = GetPrefString(PREF_PASS, "");
+        var allowUntrusted = GetPrefBool(PREF_ALLOW_UNTRUSTED, true);
 
         try
         {
@@ -510,11 +578,13 @@ public static class UdonMQTTEditorDriver
 
             _client.ConnectAsync(ob.Build()).ContinueWith(t =>
             {
+                if (gen != _clientGeneration) return; // superseded by a newer attempt
                 _connecting = false;
                 if (t.IsFaulted)
                 {
                     EditorApplication.delayCall += () =>
                     {
+                        if (gen != _clientGeneration) return; // stale
                         State = ConnectionState.Disconnected;
                         Debug.LogError($"{LOG_PREFIX} Connect failed: {t.Exception?.GetBaseException()?.Message}");
                         if (EditorApplication.isPlaying && !_suppressReconnect)
@@ -604,8 +674,12 @@ public static class UdonMQTTEditorDriver
             Debug.Log($"{LOG_PREFIX} Resubscribed to {topics.Length} topic(s) after reconnect.");
     }
 
+    /// <summary>User/API disconnect: no auto-reconnect afterwards. Parameterless so
+    /// reflection-based callers (OTTLabs MCP mqtt_driver_disconnect) can invoke it.</summary>
+    internal static void Disconnect() => DisconnectInternal(suppressFutureReconnects: true);
+
     /// <summary>Clean MQTT disconnect (sends DISCONNECT packet to broker).</summary>
-    private static void Disconnect(bool suppressFutureReconnects = false)
+    private static void DisconnectInternal(bool suppressFutureReconnects = false)
     {
         if (suppressFutureReconnects) _suppressReconnect = true;
         _reconnectAt = -1;
@@ -842,12 +916,12 @@ public static class UdonMQTTEditorDriver
         private void OnEnable()
         {
             _instance = this;
-            _host           = EditorPrefs.GetString(PREF_HOST, "127.0.0.1");
-            _port           = EditorPrefs.GetInt(PREF_PORT, 1883);
-            _tls            = EditorPrefs.GetBool(PREF_TLS, false);
-            _allowUntrusted = EditorPrefs.GetBool(PREF_ALLOW_UNTRUSTED, true);
-            _user           = EditorPrefs.GetString(PREF_USER, "");
-            _pass           = EditorPrefs.GetString(PREF_PASS, "");
+            _host           = GetPrefString(PREF_HOST, "127.0.0.1");
+            _port           = GetPrefInt(PREF_PORT, 1883);
+            _tls            = GetPrefBool(PREF_TLS, false);
+            _allowUntrusted = GetPrefBool(PREF_ALLOW_UNTRUSTED, true);
+            _user           = GetPrefString(PREF_USER, "");
+            _pass           = GetPrefString(PREF_PASS, "");
             EditorApplication.update += OnUpdate;
         }
 
@@ -924,19 +998,16 @@ public static class UdonMQTTEditorDriver
             {
                 bool inPlay = EditorApplication.isPlaying;
 
-                using (new EditorGUI.DisabledScope(!inPlay || State == ConnectionState.Connected || State == ConnectionState.Connecting))
+                using (new EditorGUI.DisabledScope(!inPlay || State == ConnectionState.Connected))
                 {
                     if (GUILayout.Button("Connect"))
-                    {
-                        _suppressReconnect = false;
                         Connect();
-                    }
                 }
 
                 using (new EditorGUI.DisabledScope(!inPlay || State == ConnectionState.Disconnected))
                 {
                     if (GUILayout.Button("Disconnect"))
-                        Disconnect(suppressFutureReconnects: true);
+                        Disconnect();
                 }
 
                 using (new EditorGUI.DisabledScope(!inPlay || (State == ConnectionState.Disconnected && _reconnectAt < 0)))
@@ -948,10 +1019,7 @@ public static class UdonMQTTEditorDriver
                 using (new EditorGUI.DisabledScope(!inPlay || State != ConnectionState.Reconnecting))
                 {
                     if (GUILayout.Button("Reconnect Now"))
-                    {
-                        _reconnectAt = -1;
                         Connect();
-                    }
                 }
 
                 using (new EditorGUI.DisabledScope(State != ConnectionState.Reconnecting))
@@ -991,13 +1059,23 @@ public static class UdonMQTTEditorDriver
             {
                 if (GUILayout.Button("Save"))
                 {
-                    EditorPrefs.SetString(PREF_HOST, _host);
-                    EditorPrefs.SetInt(PREF_PORT, _port);
-                    EditorPrefs.SetBool(PREF_TLS, _tls);
-                    EditorPrefs.SetBool(PREF_ALLOW_UNTRUSTED, _allowUntrusted);
-                    EditorPrefs.SetString(PREF_USER, _user ?? "");
-                    EditorPrefs.SetString(PREF_PASS, _pass ?? "");
-                    Debug.Log($"{LOG_PREFIX} Settings saved. Re-enter Play Mode to reconnect with new settings.");
+                    SetPrefString(PREF_HOST, _host);
+                    SetPrefInt(PREF_PORT, _port);
+                    SetPrefBool(PREF_TLS, _tls);
+                    SetPrefBool(PREF_ALLOW_UNTRUSTED, _allowUntrusted);
+                    SetPrefString(PREF_USER, _user ?? "");
+                    SetPrefString(PREF_PASS, _pass ?? "");
+
+                    if (EditorApplication.isPlaying && State != ConnectionState.Disconnected)
+                    {
+                        Debug.Log($"{LOG_PREFIX} Settings saved (this project only) — reconnecting with new settings.");
+                        DisconnectInternal(suppressFutureReconnects: true);
+                        Connect();
+                    }
+                    else
+                    {
+                        Debug.Log($"{LOG_PREFIX} Settings saved (this project only).");
+                    }
                 }
 
                 if (GUILayout.Button("Defaults"))
