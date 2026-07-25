@@ -808,6 +808,63 @@ public static class UdonMQTTEditorDriver
         }
     }
 
+    // ── Programmatic publish / simulate (settings window + OTTLabsMCP) ────────
+
+    /// <summary>
+    /// Publish a message through the connected broker client. Returns false when the
+    /// driver is not connected (nothing sent). Used by the Test Publish window and the
+    /// MCP endpoint <c>ott/mqtt_driver_publish</c> (reflected by name).
+    /// </summary>
+    internal static bool Publish(string topic, string payload, bool retain)
+    {
+        if (string.IsNullOrEmpty(topic)) return false;
+        var client = _client;
+        if (client == null || !client.IsConnected) return false;
+
+        var msg = new MqttApplicationMessageBuilder()
+            .WithTopic(topic)
+            .WithPayload(Encoding.UTF8.GetBytes(payload ?? ""))
+            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtMostOnce)
+            .WithRetainFlag(retain)
+            .Build();
+        client.PublishAsync(msg).ContinueWith(t =>
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (t.IsFaulted)
+                    Debug.LogError($"{LOG_PREFIX} Publish failed: {t.Exception?.GetBaseException()?.Message}");
+                else
+                    Debug.Log($"{LOG_PREFIX} Publish sent → {topic}");
+            };
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// Simulate a received broker message without a connection: route the payload to
+    /// every connection ID whose subscription filter matches the topic, TB2-framed —
+    /// byte-identical to the real receive path. Returns how many connection IDs
+    /// matched (0 = no subscription matched, nothing injected). Play mode only.
+    /// Used by the "Publish (no connection)" button and the MCP endpoints
+    /// <c>ott/mqtt_driver_simulate</c> / <c>ott/mqtt_manager_inject</c>.
+    /// </summary>
+    internal static int Simulate(string topic, string payload)
+    {
+        if (string.IsNullOrEmpty(topic)) return 0;
+        int[] ids;
+        lock (_lock)
+        {
+            ids = _idsByTopic
+                .Where(kvp => TopicFilterMatches(kvp.Key, topic) && kvp.Value != null)
+                .SelectMany(kvp => kvp.Value)
+                .Distinct()
+                .ToArray();
+        }
+        foreach (var id in ids)
+            SendRecordToWorld(FrameData(id, payload ?? ""));
+        return ids.Length;
+    }
+
     // ── Editor → World injection ──────────────────────────────────────────────
     private static bool SendRecordToWorld(string record)
     {
@@ -1313,41 +1370,16 @@ public static class UdonMQTTEditorDriver
                     {
                         if (GUILayout.Button("Publish"))
                         {
-                            var msg = new MqttApplicationMessageBuilder()
-                                .WithTopic(_testTopic)
-                                .WithPayload(Encoding.UTF8.GetBytes(_testPayload ?? ""))
-                                .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtMostOnce)
-                                .WithRetainFlag(_testRetain)
-                                .Build();
-                            _client.PublishAsync(msg).ContinueWith(t =>
-                            {
-                                EditorApplication.delayCall += () =>
-                                {
-                                    if (t.IsFaulted)
-                                        Debug.LogError($"{LOG_PREFIX} Test publish failed: {t.Exception?.GetBaseException()?.Message}");
-                                    else
-                                        Debug.Log($"{LOG_PREFIX} Test publish sent → {_testTopic}");
-                                };
-                            });
+                            if (!Publish(_testTopic, _testPayload, _testRetain))
+                                Debug.LogWarning($"{LOG_PREFIX} Test publish skipped — not connected.");
                         }
 
                         if (GUILayout.Button("Publish (no connection)"))
                         {
                             // Simulates a received message: routes to every ID subscribed to the topic
                             Debug.Log($"{LOG_PREFIX} [Simulate] Publish while disconnected → {_testTopic} : {_testPayload}");
-                            int[] ids;
-                            lock (_lock)
-                            {
-                                ids = _idsByTopic
-                                    .Where(kvp => TopicFilterMatches(kvp.Key, _testTopic) && kvp.Value != null)
-                                    .SelectMany(kvp => kvp.Value)
-                                    .Distinct()
-                                    .ToArray();
-                            }
-                            if (ids.Length == 0)
+                            if (Simulate(_testTopic, _testPayload) == 0)
                                 Debug.LogWarning($"{LOG_PREFIX} [Simulate] No subscription matches '{_testTopic}' — nothing injected.");
-                            foreach (var id in ids)
-                                SendRecordToWorld(FrameData(id, _testPayload));
                         }
                     }
                 }
