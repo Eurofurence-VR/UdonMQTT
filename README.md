@@ -38,7 +38,7 @@ Drop **UdonMQTT Manager.prefab** into your scene. Configure the inspector:
 
 | Field | Description |
 |---|---|
-| `managerTopicPrefix` | MQTT topic prefix for manager status messages. Default: `udonmqtt/manager` |
+| `managerTopicPrefix` | MQTT topic prefix for manager status messages. Online/offline presence is published to `<prefix>/<managerWorldId>/<md5(display name)>` with payload keys `status`, `managerWorldId`, `time` (the player is identified only by the md5 hash in the topic, never by plain name). Default: `udonmqtt/manager` |
 | `managerWorldId` | Unique identifier for this world/deployment (e.g. `ef2026`). Must match the helper app config. No spaces or special characters. |
 | `whitelistedUsers` | VRChat display names of players allowed to drive the MQTT connection. Only the first matching player to join will be active. |
 | `debugMode` | Enables verbose logging. |

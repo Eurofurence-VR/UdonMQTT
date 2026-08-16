@@ -111,7 +111,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     {
         if (_editorInjectedLine != null && _editorInjectedLine.Length != 0)
         {
-            _u_EnsureInit();
+            _u_Initialize();
             _u_DispatchLine(_editorInjectedLine);
             _editorInjectedLine = "";
         }
@@ -125,18 +125,19 @@ public class UdonMQTTManager : UdonSharpBehaviour
     {
         if (_editorInjectedB64 != null && _editorInjectedB64.Length != 0)
         {
-            _u_EnsureInit();
+            _u_Initialize();
             _u_ProcessB64Line(_editorInjectedB64);
             _editorInjectedB64 = "";
         }
     }
+
 #endif
 
     // <summary>
     // Allocates the connection tables, the base64 LUT, and the decode buffer exactly once.
     // Safe to call repeatedly; editor injection may run before Start() on an inactive object.
     // </summary>
-    private void _u_EnsureInit()
+    private void _u_Initialize()
     {
         if (connectionRequesters == null)
         {
@@ -173,13 +174,13 @@ public class UdonMQTTManager : UdonSharpBehaviour
     // </summary>
     void Start()
     {
-        _u_EnsureInit();
+        _u_Initialize();
 
         if (IsUserWhitelisted(Networking.LocalPlayer.displayName))
         {
             authorized = true;
             Debug.Log(DATA_PREFIX + " RESET");
-            managerTopic = managerTopicPrefix + "/"  + _u_MD5Hash(Networking.LocalPlayer.displayName);
+            managerTopic = managerTopicPrefix + "/" + managerWorldId + "/" + _u_MD5Hash(Networking.LocalPlayer.displayName);
         }
     }
     // <summary>
@@ -216,7 +217,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
         {
             if (authorized)
             {
-                _u_MQTTPublish(managerTopic , "{\"status\":\"offline\",\"activePlayer\":\"" + Networking.LocalPlayer.displayName + "\",\"managerWorldId\":\"" + managerWorldId + "\",\"time\":\"" + System.DateTime.Now.ToString("HH:mm:ss") + "\"}", false);
+                _u_MQTTPublish(managerTopic, "{\"status\":\"offline\",\"managerWorldId\":\"" + managerWorldId + "\",\"time\":\"" + System.DateTime.Now.ToString("HH:mm:ss") + "\"}", false);
             }
         }
 
@@ -241,20 +242,19 @@ public class UdonMQTTManager : UdonSharpBehaviour
             online = true;
             Debug.Log(DATA_PREFIX + " ONLINE");
             // Status JSON so the helper app always sees the current session.
-            // managerID ties discovery messages to this specific VRChat world.
-            // Cold path (once per online transition) — JSON here is fine.
+            // Same topic and payload shape as the offline notice in OnPlayerLeft.
+            // Cold path (once per online transition) - JSON here is fine.
             // LocalPlayer null-guard: editor injection can reach this without a player.
             if (Networking.LocalPlayer != null)
             {
                 DataDictionary status = new DataDictionary();
                 status["status"] = "online";
-                status["activePlayer"] = Networking.LocalPlayer.displayName;
-                status["managerID"] = managerWorldId;
+                status["managerWorldId"] = managerWorldId;
                 status["time"] = System.DateTime.Now.ToString("HH:mm:ss");
 
                 if (VRCJson.TrySerializeToJson(status, JsonExportType.Minify, out DataToken statusResult))
                 {
-                    _u_MQTTPublish(managerTopicPrefix + "/" + managerWorldId + "/" + _u_MD5Hash(Networking.LocalPlayer.displayName) , statusResult.String, false);
+                    _u_MQTTPublish(managerTopic, statusResult.String, false);
                 }
             }
 
