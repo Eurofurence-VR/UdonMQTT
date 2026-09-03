@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TB2 Protocol Suite</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root {
+  --bg: #F6F7F9;
+  --surface: #FFFFFF;
+  --ink: #1C2128;
+  --muted: #5B6470;
+  --rule: #D6DCE3;
+  --accent: #0B6E67;
+  --code-bg: #EEF1F5;
+  --note-bg: #EEF1F5;
+  --note-rule: #0B6E67;
+  --tag: #B4491C;
+  --int: #1F55C9;
+  --len: #6D3FC4;
+  --text: #1E7A46;
+  --term: #7A8390;
+  --sep: #8A93A0;
+  --chip-tb2: #E9EEF6;
+  --chip-tb2-rule: #C9D3E2;
+  --chip-ts2: #FBF3E3;
+  --chip-ts2-rule: #D9A85A;
+  --ts2-ink: #8A5A12;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15181D;
+    --surface: #1C2026;
+    --ink: #E6E9EE;
+    --muted: #9AA3AF;
+    --rule: #2E343D;
+    --accent: #5FD3C4;
+    --code-bg: #22272E;
+    --note-bg: #22272E;
+    --note-rule: #5FD3C4;
+    --tag: #F0A078;
+    --int: #8FB4FF;
+    --len: #C6A9FF;
+    --text: #7FD69B;
+    --term: #8B95A3;
+    --sep: #7E8794;
+    --chip-tb2: #222A35;
+    --chip-tb2-rule: #364256;
+    --chip-ts2: #2E2617;
+    --chip-ts2-rule: #8A6A2E;
+    --ts2-ink: #E0B36A;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15181D;
+  --surface: #1C2026;
+  --ink: #E6E9EE;
+  --muted: #9AA3AF;
+  --rule: #2E343D;
+  --accent: #5FD3C4;
+  --code-bg: #22272E;
+  --note-bg: #22272E;
+  --note-rule: #5FD3C4;
+  --tag: #F0A078;
+  --int: #8FB4FF;
+  --len: #C6A9FF;
+  --text: #7FD69B;
+  --term: #8B95A3;
+  --sep: #7E8794;
+  --chip-tb2: #222A35;
+  --chip-tb2-rule: #364256;
+  --chip-ts2: #2E2617;
+  --chip-ts2-rule: #8A6A2E;
+  --ts2-ink: #E0B36A;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.55;
+}
+html[data-device="desktop"] body { font-size: 17px; }
+code, pre, .rec, .mono {
+  font-family: "IBM Plex Mono", Consolas, "Cascadia Mono", "Courier New", monospace;
+  font-size: 0.92em;
+}
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button { font: inherit; }
+
+/* ---- page frame ---- */
+.page { max-width: 1400px; margin: 0 auto; padding: 40px 32px 72px; }
+header.doc {
+  padding-bottom: 20px; border-bottom: 1px solid var(--rule);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 40px; align-items: end;
+}
+.head-main { min-width: 0; }
+.eyebrow {
+  font-size: 0.76rem; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); font-weight: 500;
+}
+h1 {
+  font-size: 2.2rem; line-height: 1.12; margin: 6px 0 12px; font-weight: 600;
+  letter-spacing: -0.01em; text-wrap: balance;
+}
+.lede { color: var(--muted); margin: 0; max-width: 66ch; }
+.meta {
+  display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 14px;
+  font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.meta b { color: var(--ink); font-weight: 500; }
+
+.layout-ctl { font-size: 0.82rem; color: var(--muted); text-align: right; white-space: nowrap; }
+.layout-ctl .row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 6px; }
+.layout-ctl button {
+  font-size: 0.82rem; padding: 5px 10px; border-radius: 4px; cursor: pointer;
+  border: 1px solid var(--rule); background: var(--surface); color: var(--ink);
+}
+.layout-ctl button:hover { border-color: var(--accent); }
+.layout-ctl a { font-size: 0.8rem; }
+.layout-ctl a[hidden] { display: none; }
+
+/* ---- contents ---- */
+nav.toc { margin: 20px 0 0; font-size: 0.92rem; }
+nav.toc .eyebrow { margin-bottom: 8px; }
+nav.toc ol {
+  list-style: none; padding: 0; margin: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 24px;
+}
+nav.toc a {
+  text-decoration: none; display: block; padding: 3px 0 3px 10px;
+  border-left: 2px solid transparent; color: var(--accent);
+}
+nav.toc a:hover { text-decoration: underline; }
+nav.toc a.active { border-left-color: var(--accent); color: var(--ink); font-weight: 600; }
+
+main { min-width: 0; }
+section { margin-top: 44px; }
+main > section:first-child { margin-top: 36px; }
+h2 {
+  font-size: 1.4rem; font-weight: 600; margin: 0 0 12px;
+  padding-top: 12px; border-top: 1px solid var(--rule); text-wrap: balance;
+}
+h3 { font-size: 1.02rem; font-weight: 600; margin: 24px 0 8px; }
+p { margin: 0 0 12px; max-width: 72ch; }
+ul, ol { padding-left: 1.4em; margin: 0 0 12px; }
+li { margin-bottom: 6px; max-width: 72ch; }
+
+/* ---- grammar blocks ---- */
+.hero {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 18px 24px 20px; margin: 16px 0 20px; overflow-x: auto;
+}
+.hero.ts2 { background: var(--chip-ts2); border: 1px dashed var(--chip-ts2-rule); }
+.hero-eyebrow {
+  font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); font-weight: 500; margin-bottom: 10px;
+}
+.hero.ts2 .hero-eyebrow { color: var(--ts2-ink); }
+.hero > .rec { font-size: 1.5rem; font-weight: 500; white-space: nowrap; letter-spacing: 0.01em; }
+.legend {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 18px; margin-top: 16px; font-size: 0.85rem;
+}
+.legend > div { display: flex; gap: 8px; align-items: baseline; }
+.legend .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; position: relative; top: 1px; }
+.legend .sw.t { background: var(--tag); }
+.legend .sw.i { background: var(--int); }
+.legend .sw.l { background: var(--len); }
+.legend .sw.x { background: var(--text); }
+.legend .sw.e { background: var(--term); }
+.legend .sw.tb2 { width: 18px; background: var(--chip-tb2); border: 1px solid var(--chip-tb2-rule); }
+.legend .sw.ts2 { width: 18px; background: var(--chip-ts2); border: 1px dashed var(--chip-ts2-rule); }
+.legend b { font-weight: 500; }
+.legend span { color: var(--muted); }
+
+/* ---- records as chips: solid = TB2, dashed warm = TS2 ---- */
+.rec {
+  display: inline-block; white-space: pre-wrap; padding: 1px 7px; margin: 1px 0;
+  border-radius: 4px; line-height: 1.45; vertical-align: baseline;
+  background: var(--chip-tb2); border: 1px solid var(--chip-tb2-rule);
+}
+.rec.ts2 { background: var(--chip-ts2); border: 1px dashed var(--chip-ts2-rule); }
+.rec .x { white-space: pre; }
+.rec .t { color: var(--tag); font-weight: 500; }
+.rec .i { color: var(--int); }
+.rec .l { color: var(--len); }
+.rec .x { color: var(--text); }
+.rec .e { color: var(--term); }
+.rec .s { color: var(--sep); }
+.rec .f { color: var(--ink); }
+.legend .sw.f { background: var(--ink); }
+.hero > .rec, pre .rec { display: inline; background: none; border: 0; padding: 0; margin: 0; }
+
+code:not(.rec) { background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
+pre {
+  background: var(--code-bg); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 14px 16px; overflow-x: auto; margin: 0 0 14px; line-height: 1.5;
+}
+pre code { background: none; padding: 0; }
+
+/* ---- tables ---- */
+.tablewrap { overflow-x: auto; margin: 0 0 16px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--rule); }
+th { font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 500; background: var(--code-bg); }
+tr:last-child td { border-bottom: none; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+td .rec { font-size: 0.9rem; }
+.dim { color: var(--muted); }
+
+.note {
+  background: var(--note-bg); border-left: 3px solid var(--note-rule);
+  border-radius: 0 6px 6px 0; padding: 12px 16px; margin: 16px 0;
+}
+.note p:last-child { margin-bottom: 0; }
+
+footer.doc {
+  margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--rule);
+  font-size: 0.82rem; color: var(--muted);
+}
+
+/* ---- desktop: sidebar contents, full-width tables ---- */
+@media (min-width: 1100px) {
+  html:not([data-device="mobile"]) .page { display: grid; grid-template-columns: 230px minmax(0, 1fr); column-gap: 56px; }
+  html:not([data-device="mobile"]) header.doc { grid-column: 1 / -1; }
+  html:not([data-device="mobile"]) nav.toc {
+    grid-column: 1; position: sticky; top: 24px; align-self: start; margin-top: 40px;
+    max-height: calc(100vh - 48px); overflow-y: auto;
+  }
+  html:not([data-device="mobile"]) nav.toc ol { display: block; }
+  html:not([data-device="mobile"]) nav.toc li { margin: 0 0 2px; }
+  html:not([data-device="mobile"]) main { grid-column: 2; }
+}
+
+/* ---- mobile: single column, contents strip, wrapping grammar ---- */
+html[data-device="mobile"] .page { padding: 24px 16px 56px; }
+html[data-device="mobile"] header.doc { grid-template-columns: 1fr; align-items: start; }
+html[data-device="mobile"] .layout-ctl { text-align: left; white-space: normal; }
+html[data-device="mobile"] .layout-ctl .row { justify-content: flex-start; }
+html[data-device="mobile"] .layout-ctl button { min-height: 40px; padding: 8px 14px; }
+html[data-device="mobile"] h1 { font-size: 1.7rem; }
+html[data-device="mobile"] nav.toc ol {
+  display: flex; overflow-x: auto; gap: 8px; padding-bottom: 6px; -webkit-overflow-scrolling: touch;
+}
+html[data-device="mobile"] nav.toc a {
+  white-space: nowrap; border: 1px solid var(--rule); border-left-width: 1px; border-radius: 999px;
+  padding: 7px 13px; background: var(--surface);
+}
+html[data-device="mobile"] nav.toc a.active { border-color: var(--accent); }
+html[data-device="mobile"] .hero { padding: 14px 16px 16px; }
+html[data-device="mobile"] .hero > .rec { font-size: 1.05rem; white-space: pre-wrap; }
+html[data-device="mobile"] table { font-size: 0.85rem; }
+html[data-device="mobile"] th, html[data-device="mobile"] td { padding: 8px 9px; }
+html[data-device="mobile"] td .rec { font-size: 0.85rem; }
+
+/* no-JS fallback for small viewports */
+@media (max-width: 600px) {
+  .page { padding: 24px 16px 56px; }
+  header.doc { grid-template-columns: 1fr; }
+  .layout-ctl { text-align: left; white-space: normal; }
+  h1 { font-size: 1.7rem; }
+  .hero > .rec { font-size: 1.05rem; white-space: pre-wrap; }
+}
+@media print {
+  body { background: #fff; color: #000; }
+  .page { max-width: none; padding: 0; display: block; }
+  nav.toc, .layout-ctl { display: none; }
+  .hero, .tablewrap, pre { border-color: #bbb; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+<header class="doc">
+  <div class="head-main">
+    <div class="eyebrow">OTT Labs · UdonMQTT</div>
+    <h1>TB2 Protocol Suite</h1>
+    <p class="lede">The wire formats of UdonMQTT: <b>TB2</b> (tag-batch) for framed, batchable records such as the keyboard-ingress container, and <b>TS2</b> (tag-single) for one unframed record per application payload. One family of tags and integer fields, no JSON, parsed by position.</p>
+    <div class="meta">
+      <div>Reference as of <b>2026-08-29</b></div>
+      <div>World package <b>UdonMQTT 2.0.2</b> +presence record (main)</div>
+      <div>Sender <b>UdonMQTT-Bridge 1.3.0</b></div>
+      <div>Members <b>TB2</b> tag-batch, <b>TS2</b> tag-single (both generation 2, after JSON)</div>
+    </div>
+  </div>
+  <div class="layout-ctl" id="layoutCtl">
+    <div class="eyebrow">Layout</div>
+    <div class="row">
+      <span id="devLabel">desktop, detected</span>
+      <button type="button" id="devToggle">Use mobile layout</button>
+      <a href="#" id="devAuto" hidden>back to auto</a>
+    </div>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Contents">
+  <div class="eyebrow">Contents</div>
+  <ol>
+    <li><a href="#grammar">1. Record grammar</a></li>
+    <li><a href="#container">2. Records and containers</a></li>
+    <li><a href="#parsing">3. Parsing rules</a></li>
+    <li><a href="#reference">4. Reference implementation</a></li>
+    <li><a href="#catalogue">5. TB2 records in use</a></li>
+    <li><a href="#limits">6. Limits</a></li>
+    <li><a href="#ts2">7. TS2: single-record payloads</a></li>
+    <li><a href="#apply">8. Designing a new record</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<section id="grammar">
+  <h2>1. Record grammar</h2>
+  <p>Every TB2 record is one tag character, zero or more integer fields, at most one text field, and a terminator:</p>
+  <div class="hero">
+    <div class="hero-eyebrow">TB2 record</div>
+    <code class="rec">&lt;tag&gt;&lt;int&gt;[,&lt;int&gt;...][,&lt;len&gt;:&lt;text&gt;];</code>
+    <div class="legend">
+      <div><span class="sw t"></span><div><b>tag</b> <span>one ASCII letter, record type</span></div></div>
+      <div><span class="sw i"></span><div><b>int</b> <span>decimal integer field</span></div></div>
+      <div><span class="sw l"></span><div><b>len:</b> <span>length of the text, UTF-16 units</span></div></div>
+      <div><span class="sw x"></span><div><b>text</b> <span>free text, exactly len units</span></div></div>
+      <div><span class="sw e"></span><div><b>;</b> <span>record terminator</span></div></div>
+      <div><span class="sw tb2"></span><div><b>solid chip</b> <span>a TB2 record anywhere on this page</span></div></div>
+      <div><span class="sw ts2"></span><div><b>dashed chip</b> <span>a TS2 record (section 7), unframed</span></div></div>
+    </div>
+  </div>
+
+  <h3>Rules</h3>
+  <ul>
+    <li><b>Tag.</b> Exactly one ASCII character. Its meaning belongs to the topic: the same letter means different things on different topics.</li>
+    <li><b>Integer fields.</b> Positional, comma separated, decimal. Enums and bit flags are packed into one int. Floats are scaled to ints by the sender (decimeters, millimeters, centidegrees, tenths of a degree, percent). Udon neither formats numbers nor parses floats.</li>
+    <li><b>Text field.</b> At most one, always last, always length-prefixed as <code class="rec">,&lt;len&gt;:&lt;text&gt;</code>. <code>len</code> is the number of UTF-16 code units, which is <code>string.Length</code> in C# on both sides. The text may contain commas, semicolons, colons, or anything else: the length delimits it, never a separator. An empty text is legal (<code class="rec">m12,0:;</code>).</li>
+    <li><b>Text-only record.</b> When the text is the only field there is no leading comma: <code class="rec">&lt;tag&gt;&lt;len&gt;:&lt;text&gt;;</code>, as in the key record <code class="rec">k9:123456789;</code>.</li>
+    <li><b>Terminator.</b> Every record ends with <code>;</code>, also records with no text field (<code class="rec">s7;</code>).</li>
+    <li><b>Batching.</b> Records concatenate back to back with nothing in between; a consumer walks them in order.</li>
+    <li><b>Legacy detection.</b> A payload whose first character is <code>{</code> is an old JSON payload. Consumers that still tolerate it branch on that first character only.</li>
+  </ul>
+</section>
+
+<section id="container">
+  <h2>2. Records and containers</h2>
+  <p>A <b>container</b> is nothing more than the concatenation of records. It has no header and no length field of its own: the only length on the wire is the one in front of a record's text field. What frames the container is the transport underneath it.</p>
+  <pre><code class="rec">m88,11:hello world;m3,2:up;s7;</code></pre>
+  <p class="dim">Three records in one container: a data record for connection 88, a data record for connection 3, a subscribe ack for connection 7.</p>
+
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Transport</th><th>Container framing</th><th>Container limit</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Keyboard ingress (bridge to world)</td>
+        <td><code>base64(UTF-8(container))</code> followed by the line terminator <code>|</code>. The manager accumulates typed characters until <code>|</code>, decodes the line, and dispatches each record.</td>
+        <td>Line at most 10920 base64 characters; at most 64 records per line (bridge default 16); bridge batch budget <code>MaxBatchContainerBytes</code> default 1200 framed UTF-8 bytes, clamped to 4106. These are sender pacing limits and receiver armor, not wire fields.</td>
+      </tr>
+      <tr>
+        <td>MQTT payload (either direction)</td>
+        <td>The MQTT message boundary. The payload is the container as plain text; one record or several.</td>
+        <td>Per-topic contract. Anything delivered to the world through the keyboard channel is additionally bound by the 4096-unit payload limit of the <code class="rec">m</code> record that carries it.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="note">
+    <p>The <code>|</code> terminator replaced Enter on 2026-07-12. It is printable ASCII outside the base64 alphabet, so it can never submit VRChat UI even if a text field has focus. It is the only terminator; stray <code>\n</code> or <code>\r</code> from a human keypress are skipped by the decoder like any other non-base64 character.</p>
+  </div>
+</section>
+
+<section id="parsing">
+  <h2>3. Parsing rules</h2>
+  <p>The reference parser is <code>UdonMQTTManager._u_DispatchLine</code>. Every consumer that walks records should follow the same rules, because UdonSharp has no exceptions and a malformed record must never halt a behaviour.</p>
+  <ul>
+    <li>Walk by position: <code>IndexOf(',')</code>, <code>IndexOf(':')</code>, then <code>Substring(colon + 1, len)</code>. Never <code>Split</code> when a text field exists; the text may contain the separators. An all-integer record (Nerf) may split on <code>,</code>.</li>
+    <li>The first character of every numeric field must be a digit. This rejects the sign and leading-whitespace leniency of <code>int.TryParse</code>.</li>
+    <li>Bound <code>len</code> before computing the end index (<code>colon + 1 + len</code>), so the addition cannot overflow.</li>
+    <li>Verify that the character at the computed record end is <code>;</code>. If it is not, the rest of the container is corrupt: stop, count it, drop the tail.</li>
+    <li>Commit as you validate: records validated before the corruption point stay dispatched. On a QoS 0 channel the dropped tail is equivalent to a lost line.</li>
+    <li>Records addressed to a slot nobody holds are consumed and skipped, so framing always advances.</li>
+    <li>Use <code>int.TryParse</code> or a hand-rolled digit check before any <code>int.Parse</code>.</li>
+  </ul>
+</section>
+
+<section id="reference">
+  <h2>4. Reference implementation</h2>
+  <p>The bridge encoder is the reference for the framing. The editor driver and the world parser mirror it, and the three must change together.</p>
+  <pre><code>// Y:\Git\UdonMQTT-Bridge\UdonMQTT-Bridge\Core\KeyboardManager.cs
+public static string FrameData(int connectionId, string payload) =&gt;
+    "m" + connectionId + "," + payload.Length + ":" + payload + ";";
+
+public static string FrameKey(string key) =&gt;
+    "k" + key.Length + ":" + key + ";";
+
+public static string FrameAck(char tag, int connectionId) =&gt;
+    tag.ToString() + connectionId + ";";</code></pre>
+
+  <h3>Golden vectors</h3>
+  <p>Shared between the bridge tests (<code>tests\UdonMQTT-Bridge.Tests\FramingGoldenVectorTests.cs</code>) and the Unity runner (<code>Assets\OTT Labs\Testing\Editor\TB2GoldenVectorRunner.cs</code>).</p>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Call</th><th>Record</th><th>Pins down</th></tr></thead>
+    <tbody>
+      <tr><td><code>FrameData(88, "hello world")</code></td><td><code class="rec">m88,11:hello world;</code></td><td>Basic data record</td></tr>
+      <tr><td><code>FrameData(42, "a;m5,3:x,y")</code></td><td><code class="rec">m42,10:a;m5,3:x,y;</code></td><td>A payload may contain a fake header; the length delimits it</td></tr>
+      <tr><td><code>FrameData(12, "")</code></td><td><code class="rec">m12,0:;</code></td><td>Empty payload is legal</td></tr>
+      <tr><td><code>FrameData(7, "Tür offen 🚪")</code></td><td><code class="rec">m7,12:Tür offen 🚪;</code></td><td>len counts UTF-16 units: 10 BMP chars plus one astral emoji (2 units) = 12</td></tr>
+      <tr><td><code>FrameKey("123456789")</code></td><td><code class="rec">k9:123456789;</code></td><td>Text-only record, no leading comma</td></tr>
+      <tr><td><code>FrameAck('s', 210)</code></td><td><code class="rec">s210;</code></td><td>Ack records carry no text and no length</td></tr>
+      <tr><td>EX1 container</td><td><code class="rec">m88,11:hello world;m3,2:up;s7;</code></td><td>Base64 of the UTF-8 bytes is byte-exact: <code>bTg4LDExOmhlbGxvIHdvcmxkO20zLDI6dXA7czc7</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="catalogue">
+  <h2>5. TB2 records in use</h2>
+
+  <h3>Keyboard ingress container (bridge to UdonMQTTManager)</h3>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Record</th><th>Meaning</th><th>Fields</th></tr></thead>
+    <tbody>
+      <tr><td><code class="rec">m&lt;connID&gt;,&lt;len&gt;:&lt;payload&gt;;</code></td><td>Data for one connection slot; dispatched to the requester's <code>_u_MQTTDataReceived</code></td><td>connID 0..254 (1 to 3 digits), len 0..4096 (1 to 4 digits)</td></tr>
+      <tr><td><code class="rec">k&lt;len&gt;:&lt;key&gt;;</code></td><td>Connection key and pong; always sent on its own line so it is never queued behind a long batch</td><td>len 1..256 (1 to 3 digits)</td></tr>
+      <tr><td><code class="rec">s&lt;connID&gt;;</code> <code class="rec">r&lt;connID&gt;;</code> <code class="rec">u&lt;connID&gt;;</code></td><td>Subscribe, resubscribe, unsubscribe acknowledged</td><td>connID 0..254; the topic is not part of the ack</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>MQTT payloads</h3>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Topic / channel</th><th>Record</th><th>Fields and notes</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Manager presence<br><code>udonmqtt/manager/&lt;managerWorldId&gt;/&lt;md5(name)&gt;</code><br><span class="dim">world to broker, not retained</span></td>
+        <td><code class="rec">p&lt;state&gt;,&lt;unixSeconds&gt;,&lt;len&gt;:&lt;managerWorldId&gt;;</code><br><code class="rec">p1,1788012345,6:ef2026;</code></td>
+        <td>state 1 online, 0 offline; same record on both transitions. The player is identified only by the md5 hash in the topic. Replaced the JSON <code>status / managerWorldId / time</code> payload on 2026-08-29.</td>
+      </tr>
+      <tr>
+        <td>PlayerStats<br><code>udonmqtt/playerstats</code><br><span class="dim">world to broker, retained, every 10 s</span></td>
+        <td><code class="rec">s&lt;unixSeconds&gt;,&lt;playerCount&gt;;</code><br><code class="rec">p&lt;playerId&gt;,&lt;flags&gt;,&lt;x&gt;,&lt;y&gt;,&lt;z&gt;,&lt;len&gt;:&lt;name&gt;;</code></td>
+        <td>One header then one <code class="rec">p</code> record per player. flags bit0 master, bit1 instance owner, bit2 VR. x/y/z world position in decimeters, rounded. Consumer: the Python map on mqttmap.efvr.</td>
+      </tr>
+      <tr>
+        <td>Firework button box<br><code>udonmqtt/buttonbox</code><br><span class="dim">ESP32 to world, connID 93</span></td>
+        <td><code class="rec">m&lt;boxID&gt;,&lt;len&gt;:&lt;buttonID&gt;;</code><br><code class="rec">m0,1:3;</code></td>
+        <td>boxID is an int and doubles as the TB2 record id; buttonID is a string, the record's text field. One or more records per message. <code>UdonMQTTFireworkButtonBox</code> walks the batch, skips foreign box ids and resolves the buttonID to a launch site (today the string is the digits of the 0-based site index).</td>
+      </tr>
+      <tr>
+        <td>Nerf projectile spawner<br><span class="dim">broker to world</span></td>
+        <td><code class="rec">t&lt;x&gt;,&lt;y&gt;,&lt;z&gt;,&lt;rx&gt;,&lt;ry&gt;,&lt;rz&gt;;</code><br><code class="rec">t510,-230,0,-320,1240,0;</code></td>
+        <td>Spawn position local to the spawn transform in millimeters, Euler rotation in centidegrees. All-integer record, one per message.</td>
+      </tr>
+      <tr>
+        <td>Mushroom drums<br><code>udonmqtt/drums/drum&lt;id&gt;</code><br><span class="dim">world to broker</span></td>
+        <td><code class="rec">b1,&lt;squish&gt;;</code> press<br><code class="rec">b0;</code> release</td>
+        <td>Drum id lives only in the topic. squish 0..100 percent. The unused centralized fork <code>UdonMQTTDrumset</code> used <code class="rec">b&lt;id&gt;,&lt;state&gt;[,&lt;pct&gt;];</code>.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="limits">
+  <h2>6. Limits</h2>
+  <p>Wire limits are shared constants; the world side is the armor, the bridge side the default. Re-derive the pong timeout when any of them change.</p>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Limit</th><th>Value</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td>Connection id</td><td class="num">0..254</td><td>255 is legacy-reserved; <code>MAX_USABLE_CONNECTIONS</code></td></tr>
+      <tr><td>Data payload length</td><td class="num">0..4096 UTF-16 units</td><td><code>MAX_PAYLOAD_UNITS</code>; bridge <code>MaxMessageSizeBytes</code></td></tr>
+      <tr><td>Key length</td><td class="num">1..256 UTF-16 units</td><td><code>MAX_KEY_UNITS</code></td></tr>
+      <tr><td>Records per line</td><td class="num">64 max, 16 default</td><td><code>MAX_RECORDS_PER_LINE</code>; bridge <code>MaxRecordsPerLine</code></td></tr>
+      <tr><td>Records per connection per line</td><td class="num">2</td><td>bridge <code>MaxRecordsPerConnectionPerLine</code>; keeps NetworkCalling relays under their rate caps</td></tr>
+      <tr><td>Batch container budget</td><td class="num">1200 bytes default, 4106 max</td><td>bridge <code>MaxBatchContainerBytes</code>, framed UTF-8 bytes</td></tr>
+      <tr><td>Base64 line length</td><td class="num">10920 chars</td><td><code>MAX_B64_LINE</code>; a 4096-byte record framed and encoded, rounded up</td></tr>
+      <tr><td>Pong timeout</td><td class="num">15 s wall clock</td><td>Sized for the longest legal line typed at 400 chars/s (about 13 s) plus slack</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="ts2">
+  <h2>7. TS2: single-record payloads</h2>
+  <p>The second member of the suite. Most application payloads in the world (VR Phone, TicTacToe, SmartHome, KSP) are one small record per MQTT message between the world and one peer application. There the length prefix and the terminator buy nothing and cost three or more characters per record, so the suite defines an unframed sibling: <b>TS2, tag-single</b>. Same tag, same positional integer fields, same scaling rules, but exactly one record per payload and no framing. TS2 records are shown on dashed warm chips throughout this page.</p>
+  <div class="hero ts2">
+    <div class="hero-eyebrow">TS2 record</div>
+    <code class="rec">&lt;tag&gt;[&lt;int&gt;[,&lt;int&gt;...]][,&lt;text&gt;]</code>
+    <div class="legend">
+      <div><span class="sw t"></span><div><b>tag</b> <span>one ASCII letter, a complete record on its own</span></div></div>
+      <div><span class="sw i"></span><div><b>int</b> <span>every field before the last is an int</span></div></div>
+      <div><span class="sw x"></span><div><b>text</b> <span>at most one, always the last field, unframed, runs to the end of the payload</span></div></div>
+      <div><span class="sw ts2"></span><div><b>no len, no ;</b> <span>the message boundary is the frame</span></div></div>
+    </div>
+  </div>
+
+  <h3>Rules</h3>
+  <ul>
+    <li><b>One record per payload.</b> The MQTT message boundary is the only framing: no <code>;</code>, no length prefix. A TS2 payload can never be concatenated with another; a topic that needs batching becomes TB2.</li>
+    <li><b>A bare tag is a record.</b> <code class="rec ts2">h</code> heartbeat, <code class="rec ts2">r</code> reset and <code class="rec ts2">q</code> query are complete payloads.</li>
+    <li><b>Integer fields</b> follow the TB2 rules: positional, decimal, packed enums and flags, sender-side scaling.</li>
+    <li><b>Ints first, text last, strictly.</b> Every field before the last is an int. The last field is either an int (<code class="rec ts2">e&lt;slot&gt;,&lt;fx&gt;</code>, <code class="rec ts2">d&lt;secs&gt;</code>) or the record's single text (<code class="rec ts2">s&lt;packedBoard&gt;,&lt;name&gt;</code>); nothing before the last field is ever text. A text is unframed and runs to the end of the payload, so it may contain commas. Whether a schema's last field is an int or a text is fixed by the tag's schema, the wire does not mark it (nothing like TB2's <code class="rec">&lt;len&gt;:</code>).</li>
+    <li><b>Structured text.</b> A peer app may impose an inner comma-separated structure on the one text field: VR Phone <code class="rec ts2">s&lt;packed&gt;,&lt;caller&gt;,&lt;message&gt;</code> is int plus the text <code>caller,message</code>, KSP <code class="rec ts2">b&lt;flags&gt;,&lt;t0&gt;,...,&lt;t15&gt;</code> is int plus the text <code>t0,...,t15</code>, discovery <code class="rec ts2">p&lt;stateTopic&gt;,&lt;cmdTopic&gt;,&lt;PlayerName&gt;</code> is a text-only record. The grammar sees one text; inside it every inner part except the last is comma-free by app contract, and the app splits it after the grammar-level parse.</li>
+    <li><b>Text-only records.</b> A record with no int fields carries its text directly after the tag, without a comma: <code class="rec ts2">c&lt;number&gt;</code>, <code class="rec ts2">d&lt;digits&gt;</code>. TicTacToe's <code class="rec ts2">r,&lt;name&gt;</code> keeps a comma with zero ints; that is a legacy form of the kiosk contract, do not copy it.</li>
+    <li><b>Field count.</b> Fixed by the schema. Trailing int fields may be optional and are detected by count (<code class="rec ts2">[,&lt;fx&gt;]</code>), but only in schemas without a text; a schema with a text has no optional ints, because the text absorbs every separator after the fixed ones. An absent trailing text equals an empty one.</li>
+    <li><b>Parse</b> with a first-character switch on the tag, then <code>IndexOf(',')</code> over the int fields; the remainder is the text, which the app may split further. All-int schemas may <code>Split(',')</code> with a field-count check. Never <code>Split</code> a record whose last field is text; that cuts the text at its commas.</li>
+    <li><b>Legacy detection</b> as in TB2: a first character <code>{</code> is old JSON, cold path only.</li>
+    <li><b>Peer contract.</b> Every TS2 topic is a contract with an external application; a change ships on both sides in one release or not at all.</li>
+    <li><b>Nesting.</b> On the keyboard channel a TS2 payload travels inside a TB2 <code class="rec">m</code> record; the container's length prefix is what lets an unframed payload pass through untouched.</li>
+  </ul>
+
+  <h3>Choosing between TB2 and TS2</h3>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Situation</th><th>TB2</th><th>TS2</th></tr></thead>
+    <tbody>
+      <tr><td>Several records in one payload</td><td>yes</td><td>no</td></tr>
+      <tr><td>Text containing commas anywhere but the last field</td><td>yes</td><td>no</td></tr>
+      <tr><td>Field types marked on the wire</td><td>text framed by <code class="rec">&lt;len&gt;:</code></td><td>no, the tag's schema defines them</td></tr>
+      <tr><td>Payloads that get concatenated or must be self-delimiting</td><td>yes</td><td>no</td></tr>
+      <tr><td>Smallest possible record on a per-character channel</td><td>costs <code>&lt;len&gt;:</code> and <code>;</code></td><td>yes</td></tr>
+      <tr><td>Framed by the manager itself (ingress container)</td><td>always</td><td>never</td></tr>
+      <tr><td>Typical use</td><td>rosters, sensor batches, presence, ingress container</td><td>panel states, commands, heartbeats on a peer contract</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>TS2 records in use</h3>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>System</th><th>Records</th><th>Peer</th></tr></thead>
+    <tbody>
+      <tr><td>VR Phone</td><td>States <code class="rec ts2">s&lt;packed&gt;,&lt;caller&gt;,&lt;message&gt;</code> <code class="rec ts2">h</code>; commands <code class="rec ts2">h</code> <code class="rec ts2">R</code> <code class="rec ts2">a</code> <code class="rec ts2">e</code> <code class="rec ts2">c&lt;number&gt;</code> <code class="rec ts2">d&lt;digits&gt;</code> <code class="rec ts2">f&lt;number&gt;</code>; discovery <code class="rec ts2">p&lt;stateTopic&gt;,&lt;cmdTopic&gt;,&lt;PlayerName&gt;</code></td><td><code>Y:\Git\UdonMQTT-VRPhone</code> (tag protocol 0.3.0+)</td></tr>
+      <tr><td>TicTacToe v3</td><td>State <code class="rec ts2">s&lt;packedBoard&gt;,&lt;name&gt;</code>; input <code class="rec ts2">m&lt;pos&gt;,&lt;name&gt;</code> <code class="rec ts2">r,&lt;name&gt;</code> <code class="rec ts2">h</code>; reset <code class="rec ts2">r</code>; denial <code class="rec ts2">d&lt;secs&gt;</code></td><td>Game server in UdonMQTT-EFVR, Pi kiosk</td></tr>
+      <tr><td>SmartHome panel (connID 90)</td><td>Commands <code class="rec ts2">h</code> <code class="rec ts2">q</code> <code class="rec ts2">t</code> <code class="rec ts2">c</code> <code class="rec ts2">n</code> <code class="rec ts2">b</code> <code class="rec ts2">m</code> <code class="rec ts2">e&lt;slot&gt;,&lt;fx&gt;</code>; states <code class="rec ts2">h</code> <code class="rec ts2">s</code> <code class="rec ts2">w</code> <code class="rec ts2">l</code> <code class="rec ts2">k</code>, e.g. <code class="rec ts2">l&lt;slot&gt;,&lt;packed&gt;,&lt;bri&gt;,&lt;rgb&gt;[,&lt;fx&gt;]</code>; slot texts comma-free</td><td><code>Y:\Git\UdonMQTT-SmartHome</code></td></tr>
+      <tr><td>KSP panel (connID 94)</td><td><code class="rec ts2">b&lt;flags&gt;,&lt;t0&gt;,...,&lt;t15&gt;</code> <code class="rec ts2">v&lt;packed&gt;,&lt;vessel&gt;</code> <code class="rec ts2">o&lt;h10&gt;,&lt;p10&gt;,&lt;r10&gt;[,...]</code>; single-letter commands. Button values must be comma-free (the canvas builder binds the raw value string).</td><td><code>D:\Git\UdonMQTT-KSP</code></td></tr>
+      <tr><td>Truck (connID 92)</td><td><code>t,s</code> percent pair with no tag at all; <code>r</code> reset; telemetry <code>x,z,heading</code>. Predates the suite and does not conform (no tag); do not copy it.</td><td>World RC Controller app</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>Neither: the manager log lines</h3>
+  <p>The world's egress to the bridge is the VRChat log, not a suite payload. Those lines are commands with base64 of UTF-16 LE strings and no record framing:</p>
+  <pre><code>[UdonMQTT] &lt;key&gt; PUB  &lt;b64 topic&gt; &lt;b64 data&gt;
+[UdonMQTT] &lt;key&gt; PUBR &lt;b64 topic&gt; &lt;b64 data&gt;
+[UdonMQTT] &lt;key&gt; SUB  &lt;connID&gt; &lt;b64 topic&gt;
+[UdonMQTT] &lt;key&gt; RESUB &lt;connID&gt; &lt;b64 topic&gt;
+[UdonMQTT] &lt;key&gt; UNSUB &lt;connID&gt;
+[UdonMQTT] PING        [UdonMQTT] RESET        [UdonMQTT] BADLINE d|l|p|r</code></pre>
+</section>
+
+<section id="apply">
+  <h2>8. Designing a new record</h2>
+  <ol>
+    <li>Pick the member: TS2 for one small record per message on a peer contract; TB2 when records batch, when a text field is not last or may contain separators, or when payloads get concatenated.</li>
+    <li>Pick one tag letter per record type on the topic; document it in the script summary and in the package README topic row (PlayerStats and the manager are the pattern).</li>
+    <li>Make every field an integer. Pack enums and flags into one int; scale floats on the sender.</li>
+    <li>Strings: at most one in both members, and it is always the last field. TB2 frames it as <code class="rec">,&lt;len&gt;:&lt;text&gt;</code> with <code>len = text.Length</code>; TS2 lets it run to the end of the payload. Anything else that looks like a string is inner structure of that one text and must be comma-free.</li>
+    <li>In TB2 end with <code>;</code>, also when there is no text field. In TS2 there is no terminator; optional trailing ints are allowed only in schemas without a text.</li>
+    <li>Parse by position with bounds checks (section 3). Never <code>Split</code> across a text field.</li>
+    <li>Legacy JSON only needs a <code>{</code> first-character branch, and only on a cold path.</li>
+    <li>Smoke test in the editor by injecting a container such as <code class="rec">m&lt;connID&gt;,&lt;len&gt;:&lt;payload&gt;;</code> through the editor driver.</li>
+    <li>Never move a topic between TS2 and TB2 unless the peer application changes in the same release.</li>
+  </ol>
+</section>
+
+<footer class="doc">
+  <p>Sources: <code>UdonMQTTManager.cs</code> (parser, limits, presence record), <code>UdonMQTTPlayerStats.cs</code>, <code>UdonMQTTFireworkButtonBox.cs</code>, <code>UdonMQTTProjectileSpawner.cs</code>, <code>UdonMQTTEditorDriver.cs</code>, bridge <code>KeyboardManager.cs</code> and <code>FramingGoldenVectorTests.cs</code>, bridge <code>docs/keyboard-ingress.md</code>. Colours follow the grammar legend in section 1; solid chips are TB2 records, dashed chips are TS2 records.</p>
+</footer>
+
+</main>
+</div>
+
+<script>
+(function () {
+  // Record colouriser: tag / int / len: / text / ; with <wbr> between tokens so records wrap only at token boundaries.
+  var TEXTY = /^(text|payload|name|key|managerWorldId|caller|message|vessel|PlayerName|stateTopic|cmdTopic|digits|number|worldId|buttonID|t\d+)$/i;
+  function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function span(cls, v) { return '<span class="' + cls + '">' + esc(v) + '</span>'; }
+  function tokens(s) {
+    var out = "", i = 0, n = s.length, expectTag = true;
+    while (i < n) {
+      var c = s[i];
+      if (expectTag && /[A-Za-z]/.test(c)) { out += span("t", c); i++; expectTag = false; continue; }
+      expectTag = false;
+      if (c === "<") {
+        var j = s.indexOf(">", i);
+        if (j < 0) { out += span("s", s.slice(i)); break; }
+        var name = s.slice(i + 1, j);
+        if (/^tag$/i.test(name)) { out += span("t", s.slice(i, j + 1)); i = j + 1; continue; }
+        if (/^field$/i.test(name)) { out += span("f", s.slice(i, j + 1)); i = j + 1; continue; }
+        if (/^len$/i.test(name) && s[j + 1] === ":") { out += span("l", s.slice(i, j + 2)); i = j + 2; continue; }
+        out += span(TEXTY.test(name) ? "x" : "i", s.slice(i, j + 1)); i = j + 1; continue;
+      }
+      if (/[0-9\-]/.test(c)) {
+        var k = i; if (s[k] === "-") k++;
+        while (k < n && /[0-9]/.test(s[k])) k++;
+        if (s[k] === ":" && k > i) {
+          var len = parseInt(s.slice(i, k), 10);
+          out += span("l", s.slice(i, k + 1)); i = k + 1;
+          out += span("x", s.slice(i, i + len)); i += len; continue;
+        }
+        out += span("i", s.slice(i, k)); i = k; continue;
+      }
+      if (c === ";") { out += span("e", ";"); i++; expectTag = true; continue; }
+      var m = i; while (m < n && !/[<0-9;\-]/.test(s[m])) m++;
+      if (m === i) m = i + 1;
+      out += span("s", s.slice(i, m)); i = m;
+    }
+    return out.replace(/<\/span><span/g, "</span><wbr><span");
+  }
+  var recs = document.querySelectorAll("code.rec");
+  for (var r = 0; r < recs.length; r++) { recs[r].innerHTML = tokens(recs[r].textContent); }
+})();
+
+(function () {
+  // Device detection: sets data-device="mobile|desktop" on the root; manual override remembered per browser.
+  var root = document.documentElement, KEY = "tb2doc.layout", forced = null;
+  try { forced = localStorage.getItem(KEY); if (forced !== "mobile" && forced !== "desktop") forced = null; } catch (e) {}
+  function detect() {
+    var ua = navigator.userAgent || "";
+    var hint = navigator.userAgentData && navigator.userAgentData.mobile === true;
+    var uaMobile = hint || /Android|iPhone|iPod|Windows Phone|Mobile/i.test(ua)
+      || (/iPad|Macintosh/i.test(ua) && navigator.maxTouchPoints > 1 && window.innerWidth < 900);
+    var coarse = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches && !matchMedia("(pointer: fine)").matches);
+    return (uaMobile || (coarse && window.innerWidth < 900)) ? "mobile" : "desktop";
+  }
+  var label = document.getElementById("devLabel"), toggle = document.getElementById("devToggle"), auto = document.getElementById("devAuto");
+  function apply() {
+    var dev = forced || detect();
+    root.setAttribute("data-device", dev);
+    if (label) label.textContent = dev + (forced ? ", manual" : ", detected");
+    if (toggle) toggle.textContent = dev === "mobile" ? "Use desktop layout" : "Use mobile layout";
+    if (auto) auto.hidden = !forced;
+  }
+  apply();
+  if (toggle) toggle.addEventListener("click", function () {
+    forced = root.getAttribute("data-device") === "mobile" ? "desktop" : "mobile";
+    try { localStorage.setItem(KEY, forced); } catch (e) {}
+    apply();
+  });
+  if (auto) auto.addEventListener("click", function (ev) {
+    ev.preventDefault(); forced = null;
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    apply();
+  });
+  window.addEventListener("resize", function () { if (!forced) apply(); });
+})();
+
+(function () {
+  // Contents scroll-spy.
+  var links = document.querySelectorAll("nav.toc a[href^='#']");
+  if (!links.length || !("IntersectionObserver" in window)) return;
+  var map = {}, current = null;
+  for (var i = 0; i < links.length; i++) map[links[i].getAttribute("href").slice(1)] = links[i];
+  var io = new IntersectionObserver(function (entries) {
+    for (var e = 0; e < entries.length; e++) {
+      if (entries[e].isIntersecting) {
+        if (current) current.classList.remove("active");
+        current = map[entries[e].target.id];
+        if (current) current.classList.add("active");
+      }
+    }
+  }, { rootMargin: "-12% 0px -72% 0px", threshold: 0 });
+  for (var id in map) { var s = document.getElementById(id); if (s) io.observe(s); }
+})();
+</script>
+</body>
+</html>
