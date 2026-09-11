@@ -11,6 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check package.json version matches the tag
+        run: |
+          MANIFEST_VERSION=$(grep -o '"version": *"[^"]*"' package.json | head -1 | sed 's/.*"version": *"\([^"]*\)".*/\1/')
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$MANIFEST_VERSION" != "$TAG_VERSION" ]; then
+            echo "package.json version ($MANIFEST_VERSION) does not match tag ($TAG_VERSION)"
+            exit 1
+          fi
+
       - name: Install tools
         run: |
           apt-get install -y zip jq
