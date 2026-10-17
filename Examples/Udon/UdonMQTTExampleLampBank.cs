@@ -6,6 +6,12 @@
 // to everyone else. One message can set the whole bank, which is the reason
 // this demo uses TB2 rather than TS2.
 //
+// Security (2.2): the relay is a network event any client could send, so every
+// receiver asks the manager whether NetworkCalling.CallingPlayer is the active
+// ingress (mqttManager._u_IsIngressPlayer) and drops the event otherwise. The
+// sender applies the container locally and relays to Others, so the check never
+// has to pass for the local client itself.
+//
 // Wire format, topic udonmqtt/examples/lamps. A container is any number of
 // records concatenated, each terminated by a semicolon:
 //   l[index],[state];              state 1 = on, 0 = off
@@ -40,7 +46,7 @@ public class UdonMQTTExampleLampBank : UdonSharpBehaviour
     private Color offColor = new Color(0.12f, 0.12f, 0.13f);
     [SerializeField, Tooltip("Seconds between subscribe attempts")]
     private float subscribeRetrySeconds = 10f;
-    [SerializeField, Tooltip("Attempts before giving up. The loop stops immediately on success or when this client can never be authorized.")]
+    [SerializeField, Tooltip("Attempts before giving up (only attempts made while this client IS the authorized one count). The loop stops immediately on success or when this client can never be authorized.")]
     private int maxSubscribeAttempts = 30;
     [SerializeField, Tooltip("Log every received container and each parsed record")]
     private bool debugMode = false;
@@ -117,13 +123,22 @@ public class UdonMQTTExampleLampBank : UdonSharpBehaviour
         else if (mqttManager.gameObject.activeInHierarchy) { }
         else
         {
-            // The manager disables itself for every non authorized player, so
-            // this client can never subscribe. Stop rather than tick forever.
+            // Without a security manager the manager disables itself for every
+            // non authorized player, so this client can never subscribe. Stop
+            // rather than tick forever.
             _terminateSubscribeLoop = true;
             if (debugMode) Debug.Log("[MQTTExampleLampBank] Not the authorized client, waiting for relayed state instead.");
         }
 
         if (_terminateSubscribeLoop || _subscribed) { }
+        else if (mqttManager.HasSecurityManager && !mqttManager.IsAuthorized)
+        {
+            // The security manager may hand the ingress role to this client
+            // later (the current ingress leaves, a manager chooses us): keep
+            // waiting, these ticks do not count as attempts.
+            _subscribeLoopArmed = true;
+            SendCustomEventDelayedSeconds(nameof(_u_SubscribeTick), subscribeRetrySeconds);
+        }
         else
         {
             _subscribeAttempts++;
@@ -155,9 +170,14 @@ public class UdonMQTTExampleLampBank : UdonSharpBehaviour
         if (debugMode) Debug.Log("[MQTTExampleLampBank] Broker confirmed the subscription.");
     }
 
+    // Also sent by the manager when this client stops being the ingress: the
+    // slot is void, subscribe again once we are authorized again.
     public void _u_MQTTUnsubscribedTopic()
     {
         _subscribed = false;
+        _subscribeAttempts = 0;
+        _terminateSubscribeLoop = false;
+        _u_StartSubscribeLoop();
     }
 
     public void _u_MQTTResubscribedTopic()
@@ -180,14 +200,22 @@ public class UdonMQTTExampleLampBank : UdonSharpBehaviour
         if (debugMode) Debug.Log("[MQTTExampleLampBank] <- " + line);
         _u_ApplyContainer(line);
 
-        // Only this client receives MQTT, so everyone else learns the state here.
+        // Only this client receives MQTT, so everyone else learns the state
+        // here. Others, not All: the local client applied the container above,
+        // and the receivers check that the sender is the ingress.
         if (Networking.IsClogged) { }
-        else NetworkCalling.SendCustomNetworkEvent((IUdonEventReceiver)this, NetworkEventTarget.All, nameof(ReceiveLampContainer), line);
+        else NetworkCalling.SendCustomNetworkEvent((IUdonEventReceiver)this, NetworkEventTarget.Others, nameof(ReceiveLampContainer), line);
     }
 
     [NetworkCallable(maxEventsPerSecond: 20)]
     public void ReceiveLampContainer(string line)
     {
+        // Any client can send this event. Only the active ingress may feed the bank.
+        if (mqttManager == null || !mqttManager._u_IsIngressPlayer(NetworkCalling.CallingPlayer))
+        {
+            if (debugMode) Debug.LogWarning("[MQTTExampleLampBank] Dropped a relay from a player who is not the ingress.");
+            return;
+        }
         _u_ApplyContainer(line);
     }
 

@@ -27,6 +27,8 @@ The helper app must be running on the same machine as VRChat.
 | `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), reads keyboard-streamed JSON (ingress), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
 | `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client. Connects to a real broker during Play Mode, intercepts `[UdonMQTT]` log lines, and sends responses directly into `UdonMQTTManager` -- no helper app needed for testing. |
 | `UdonMQTT Manager.prefab` | Pre-configured prefab with `UdonMQTTManager` ready to drop into a scene. |
+| `UdonMQTTSecurityManager` (Udon, 2.2) | Optional. Decides which ONE whitelisted player is the active ingress (bridge) and who may change that in-world: the instance owner, plus whitelisted masters when enabled. Validates every change on every client. See [Security manager](#4-security-manager-optional-22) and `Documentation~/SECURITY.md`. |
+| `UdonMQTT Security Manager.prefab` | The security manager, ready to drop in (`OTT Labs -> UdonMQTT -> Add Security Manager To Scene` adds and wires it). |
 
 ---
 
@@ -40,7 +42,8 @@ Drop **UdonMQTT Manager.prefab** into your scene. Configure the inspector:
 |---|---|
 | `managerTopicPrefix` | MQTT topic prefix for manager status messages. Online/offline presence is published to `<prefix>/<managerWorldId>/<md5(display name)>` with payload keys `status`, `managerWorldId`, `time` (the player is identified only by the md5 hash in the topic, never by plain name). Default: `udonmqtt/manager` |
 | `managerWorldId` | Unique identifier for this world/deployment (e.g. `ef2026`). Must match the helper app config. No spaces or special characters. |
-| `whitelistedUsers` | VRChat display names of players allowed to drive the MQTT connection. Only the first matching player to join will be active. |
+| `whitelistedUsers` | VRChat display names of players allowed to drive the MQTT connection. Without a security manager every one of them that is present is active at the same time; with one, exactly one of them is. Compared trimmed, "." and U+2024 equal. |
+| `securityManager` | Optional (2.2): the `UdonMQTTSecurityManager` in the scene. See step 4. |
 | `debugMode` | Enables verbose logging. |
 
 ### 2. Run the helper app
@@ -49,7 +52,23 @@ The helper app must be configured with the same `managerWorldId` and MQTT broker
 
 ### 3. Authorization
 
-Only players listed in `whitelistedUsers` will have an active `UdonMQTTManager`. For all other players the GameObject is disabled on join. The authorized player's client is the sole bridge between VRChat and the MQTT broker.
+Only players listed in `whitelistedUsers` will have an active `UdonMQTTManager`. Without a security manager the GameObject is disabled on join for all other players, and every whitelisted player present is a bridge at the same time. With a security manager (below) the object stays active for everyone and exactly one whitelisted client is the bridge; the role moves when that player leaves or a manager chooses another.
+
+### 4. Security manager (optional, 2.2)
+
+`OTT Labs -> UdonMQTT -> Add Security Manager To Scene` drops **UdonMQTT Security Manager.prefab** into the scene and sets `securityManager` on every `UdonMQTTManager` in it (or do both by hand). Inspector:
+
+| Field | Description |
+|---|---|
+| `ingressWhitelist` | Players whose client may be the ingress. Empty = the `whitelistedUsers` of the registered managers. |
+| `autoSelectIngress` | While no manager has chosen, the whitelisted player who has been in the instance longest is the ingress (one client at a time). Off = nobody until a manager chooses. |
+| `ingressFromWhitelistOnly` | Managers may only choose whitelisted players. Off = any present player can be chosen (the automatic selection still only picks whitelisted players). |
+| `allowWhitelistedMasters` | **Off (default): only the instance owner manages.** On: the instance master manages too, but only while their name is on the master whitelist. `isMaster` alone is never trusted. |
+| `masterWhitelist` | The masters trusted while the toggle is on. The instance owner can add more in-world (not kept between instances). |
+
+Who may manage in-world: the **instance owner** always (VRChat sets `isInstanceOwner` only in Invite / Invite+ / Friends / Friends+ instances; in Public and Group instances nobody is the owner); a **whitelisted master** when the toggle is on. Managers can choose the ingress player, switch back to automatic, switch the ingress off (kill switch) and, the instance owner only, add or remove whitelisted masters. Every client validates every change itself against `NetworkCalling.CallingPlayer`; the synced copy of the state is a late-joiner snapshot that is applied only while a manager owns the object. Nothing in it can be changed over MQTT. The threat model and its sources are in `Documentation~/SECURITY.md`.
+
+Panels talk to it through its `_u_` API: `_u_CanLocalManage()`, `_u_LocalRole()` (0 player, 1 master, 2 trusted master, 3 instance owner), `_u_GetIngressName()` / `_u_GetIngressPlayerId()` / `_u_GetIngressSource()` (0 OFF, 1 NONE, 2 AUTO, 3 SET), `_u_GetEnabled()`, `_u_RequestSetIngress(name)`, `_u_RequestAutoIngress()`, `_u_RequestSetEnabled(bool)`, `_u_RequestWhitelistMaster(name, add)`, `_u_IsMasterWhitelisted(name)`, `_u_RuntimeMasterCount()` / `_u_RuntimeMasterAt(i)`, `_u_StaticMasterCount()` / `_u_StaticMasterAt(i)`, `_u_InstanceOwnerName()`, `_u_MasterName()`. `_u_RegisterListener(this)` delivers `_u_SecurityChanged` whenever the ingress may have moved. The requests return `false` when the local player may not.
 
 ---
 
@@ -96,9 +115,15 @@ Your script receives the following events from `UdonMQTTManager`:
 |---|---|
 | `_u_MQTTSubscribedTopic` | Broker confirmed subscription. |
 | `_u_MQTTDataReceived` | A message arrived. Read `mqttData` (string) from the program variable. |
-| `_u_MQTTUnsubscribedTopic` | Broker confirmed unsubscription. |
+| `_u_MQTTUnsubscribedTopic` | Broker confirmed unsubscription. Also sent (2.2) to every subscriber when this client stops being the ingress: the slot is void, subscribe again once `IsAuthorized` is true again. |
 | `_u_MQTTResubscribedTopic` | Resubscription confirmed after `_u_MQTTResubscribe`. |
 | `_u_HelperReconnected` | Helper app reconnected after a lost connection. Use this to re-issue subscriptions if needed. |
+
+### Authorization at runtime (2.2)
+
+- `mqttManager.IsAuthorized` -- true while this client is the active ingress. With a security manager it can change at any time, so poll it (or register with the security manager for `_u_SecurityChanged`) instead of checking once in `Start`. `mqttManager.HasSecurityManager` tells which mode the world runs in.
+- `mqttManager._u_IsIngressPlayer(player)` -- for scripts that relay received MQTT data to the other players with a network event: in the `[NetworkCallable]` receiver, drop the event unless `_u_IsIngressPlayer(NetworkCalling.CallingPlayer)` is true. Any client can send any network event; this check is what makes relayed MQTT data trustworthy. Apply the data locally on the sending client and relay to `Others` (the lamp bank example shows the pattern). Without a security manager every whitelisted player passes the check.
+- Keep every local-only public method `_`-prefixed, so a legacy `SendCustomNetworkEvent` from another client cannot invoke it.
 
 ### Resubscribe (change topic on an existing slot)
 
@@ -157,3 +182,16 @@ Each message is a base64-encoded JSON object terminated by a newline character, 
 | `"m"` | `i`: slot id, `d`: payload | Message received on topic subscribed to slot `i`. |
 
 The manager validates the session key on all commands except `"k"`. Up to 255 simultaneous slots are supported.
+
+(Since 2.0 the keyboard channel carries TB2 records instead of JSON; the authoritative wire reference is `Documentation~/TB2-Wire-Protocol.html`.)
+
+---
+
+## Changes
+
+### 2.2.0
+
+- **UdonMQTTSecurityManager** + prefab: one active ingress client at a time, chosen automatically (the whitelisted player present longest) or by a manager; a kill switch; management by the instance owner, optionally by whitelisted masters (inspector toggle, default off); every change validated on every client against the calling player; late-joiner snapshot trusted only while a manager owns it; ownership refused to everyone else. Menu `OTT Labs -> UdonMQTT -> Add Security Manager To Scene`, custom inspector with configuration warnings and live state. `Documentation~/SECURITY.md` has the threat model.
+- `UdonMQTTManager`: `securityManager` field, `IsAuthorized` / `HasSecurityManager`, `_u_IsIngressPlayer(player)` for relay receivers, `_u_IsWhitelisted(name)`; authorization can now start and stop at runtime (RESET + offline status, subscribers get `_u_MQTTUnsubscribedTopic`); whitelist names compared trimmed with U+2024 undone. Behaviour without a security manager is unchanged.
+- Examples: the lamp bank relays to `Others` and its receiver accepts the ingress player only; its subscribe loop waits for authorization instead of giving up.
+- Requires `com.vrchat.worlds` 3.8.1 or newer (Network Calling), which the examples already needed.

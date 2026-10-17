@@ -1,6 +1,6 @@
 {
   "name": "OttLabs.UdonMQTT.Editor",
-  "references": ["VRC.Udon"],
+  "references": ["VRC.Udon", "UdonSharp.Runtime", "UdonSharp.Editor", "OttLabs.UdonMQTT"],
   "includePlatforms": ["Editor"],
   "overrideReferences": true,
   "precompiledReferences": [

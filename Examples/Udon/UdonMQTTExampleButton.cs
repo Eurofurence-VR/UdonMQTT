@@ -140,6 +140,8 @@ public class UdonMQTTExampleButton : UdonSharpBehaviour
             _diagnosed = true;
             if (mqttManager == null)
                 Debug.Log("[MQTTExampleButton] No UdonMQTT Manager assigned. Running as a plain networked button.");
+            else if (mqttManager.HasSecurityManager)
+                Debug.Log("[MQTTExampleButton] A UdonMQTT Security Manager picks the one ingress client; this client is " + (mqttManager.IsAuthorized ? "it right now." : "not it (yet). Presses still replicate, the ingress client publishes."));
             else if (mqttManager.gameObject.activeInHierarchy) { }
             else
                 Debug.Log("[MQTTExampleButton] The UdonMQTT Manager disabled itself because your display name is not in its whitelistedUsers array. Presses still replicate, nothing reaches the broker.");

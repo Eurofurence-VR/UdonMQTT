@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c333ccfdd0cbdbc4ca30cef2dd6e6b9b, type: 3}
   m_Name: UdonMQTTExampleLampBank U#
   m_EditorClassIdentifier: 
-  serializedUdonProgramAsset: {fileID: 11400000, guid: 391b779d16414cd40ab635486935def9,
+  serializedUdonProgramAsset: {fileID: 11400000, guid: 6cb73d67f5d9b3d46a57f1b4294379e8,
     type: 2}
   udonAssembly: 
   assemblyError: 
@@ -622,8 +622,9 @@ MonoBehaviour:
       Data: 42|UnityEngine.TooltipAttribute, UnityEngine.CoreModule
     - Name: tooltip
       Entry: 1
-      Data: Attempts before giving up. The loop stops immediately on success or when
-        this client can never be authorized.
+      Data: Attempts before giving up (only attempts made while this client IS the
+        authorized one count). The loop stops immediately on success or when this
+        client can never be authorized.
     - Name: 
       Entry: 8
       Data: 

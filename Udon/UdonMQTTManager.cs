@@ -4,6 +4,9 @@ using UnityEngine;
 using VRC.SDKBase;
 using VRC.SDK3.Data;
 
+// UdonMQTT Manager: the modem between the world and the broker (log egress, keyboard ingress, TB2 records).
+// Authorization: the whitelisted player(s) - or, with a UdonMQTT Security Manager assigned, the ONE player it
+// names as the active ingress - run the bridge; everyone else's manager stays idle. See README.md.
 [
     UdonBehaviourSyncMode(BehaviourSyncMode.None),
     DefaultExecutionOrder(-9000), // Ensure this runs before the MQTT Object scripts
@@ -64,13 +67,48 @@ public class UdonMQTTManager : UdonSharpBehaviour
     private bool debugMode = false; // Set to true to enable debug logs
     [SerializeField, Tooltip("Player names for which this script will be active")]
     private string[] whitelistedUsers = new string[] { "VR Phone", "EurofurenceVR" };
+    [SerializeField, Tooltip("Optional (2.2). The UdonMQTT Security Manager decides which ONE whitelisted player is the active ingress and lets the instance owner (and whitelisted masters, if enabled) change that in-world. Without it every whitelisted player's client is authorized at once, as before.")]
+    private UdonMQTTSecurityManager securityManager;
 
     // <summary>
-    // Returns true if the given display name is in the whitelisted users list.
+    // True while this client is the active MQTT ingress (the bridge). Consumers poll it: with a security
+    // manager the role can move between clients at runtime.
+    // </summary>
+    public bool IsAuthorized { get { return authorized; } }
+    public bool HasSecurityManager { get { return securityManager != null; } }
+
+    // <summary>
+    // Returns true if the given display name is in the whitelisted users list. Names are compared trimmed and
+    // with VRChat's "." -> U+2024 sanitizer undone, so a name copied from the website matches the one the
+    // client reports.
     // </summary>
     private bool IsUserWhitelisted(string displayName)
     {
-        return System.Array.IndexOf(whitelistedUsers, displayName) != -1;
+        if (whitelistedUsers == null || displayName == null) return false;
+        string n = displayName.Trim().Replace("․", ".");
+        if (n.Length == 0) return false;
+        for (int i = 0; i < whitelistedUsers.Length; i++)
+        {
+            string w = whitelistedUsers[i];
+            if (w != null && w.Trim().Replace("․", ".") == n) return true;
+        }
+        return false;
+    }
+
+    // <summary>
+    // The whitelist, for the security manager (its ingress candidates when its own list is empty) and for panels.
+    // </summary>
+    public bool _u_IsWhitelisted(string displayName)
+    {
+        return IsUserWhitelisted(displayName);
+    }
+    public int _u_WhitelistCount()
+    {
+        return whitelistedUsers != null ? whitelistedUsers.Length : 0;
+    }
+    public string _u_WhitelistAt(int index)
+    {
+        return (whitelistedUsers != null && index >= 0 && index < whitelistedUsers.Length && whitelistedUsers[index] != null) ? whitelistedUsers[index] : "";
     }
     private string keyboardInput = ""; // Used to store keyboard input characters
 
@@ -176,12 +214,91 @@ public class UdonMQTTManager : UdonSharpBehaviour
     {
         _u_Initialize();
 
-        if (IsUserWhitelisted(Networking.LocalPlayer.displayName))
+        if (securityManager != null)
+        {
+            // the security manager picks ONE ingress client and tells us (_u_SecurityChanged) whenever that moves
+            securityManager._u_RegisterManager(this);
+            _u_SetAuthorized(securityManager._u_IsLocalIngress());
+        }
+        else if (Networking.LocalPlayer != null && IsUserWhitelisted(Networking.LocalPlayer.displayName))
+        {
+            _u_SetAuthorized(true);
+        }
+    }
+
+    // <summary>
+    // The local client becomes the ingress (RESET so the bridge starts a session, ping at once) or stops being
+    // it (offline status, RESET, the subscribers' slots are void: each gets _u_MQTTUnsubscribedTopic and must
+    // subscribe again once this client is authorized again).
+    // </summary>
+    private void _u_SetAuthorized(bool on)
+    {
+        if (on == authorized) return;
+        if (on)
         {
             authorized = true;
             Debug.Log(DATA_PREFIX + " RESET");
-            managerTopic = managerTopicPrefix + "/" + managerWorldId + "/" + _u_MD5Hash(Networking.LocalPlayer.displayName);
+            if (Networking.LocalPlayer != null)
+                managerTopic = managerTopicPrefix + "/" + managerWorldId + "/" + _u_MD5Hash(Networking.LocalPlayer.displayName);
+            secondsSinceLastPing = PING_INTERVAL_SECONDS;   // ping on the next frame
+            awaitingPong = false;
+            secondsSinceAwaitingPong = 0;
+            if (debugMode) Debug.Log(LOG_PREFIX + " This client is the MQTT ingress now.");
         }
+        else
+        {
+            if (online) _u_PublishOffline();
+            Debug.Log(DATA_PREFIX + " RESET");
+            authorized = false;
+            online = false;
+            _lastOnline = false;
+            keyExchangeDone = false;
+            connectionLost = false;
+            awaitingPong = false;
+            secondsSinceAwaitingPong = 0;
+            connectionKey = "";
+            keyboardInput = "";
+            for (int i = 0; i < MAX_USABLE_CONNECTIONS; i++)
+            {
+                UdonSharpBehaviour requester = connectionRequesters[i];
+                if (requester == null) continue;
+                connectionRequesters[i] = null;
+                connectionIsMQTT[i] = false;
+                requester.SendCustomEvent("_u_MQTTUnsubscribedTopic");
+            }
+            if (debugMode) Debug.Log(LOG_PREFIX + " This client is no longer the MQTT ingress.");
+        }
+    }
+
+    // <summary>
+    // Called by the security manager whenever the ingress role may have moved.
+    // </summary>
+    public void _u_SecurityChanged()
+    {
+        if (securityManager == null) return;
+        _u_SetAuthorized(securityManager._u_IsLocalIngress());
+    }
+
+    // <summary>
+    // For consumers that relay received MQTT data to the other players: is this player the active ingress?
+    // Receivers call it with NetworkCalling.CallingPlayer and drop the event otherwise. Without a security
+    // manager every whitelisted player counts (every one of them is a bridge then).
+    // </summary>
+    public bool _u_IsIngressPlayer(VRCPlayerApi player)
+    {
+        if (!Utilities.IsValid(player)) return false;
+        if (securityManager != null) return securityManager._u_IsIngressPlayer(player);
+        return IsUserWhitelisted(player.displayName);
+    }
+
+    public UdonMQTTSecurityManager _u_GetSecurityManager()
+    {
+        return securityManager;
+    }
+
+    private void _u_PublishOffline()
+    {
+        _u_MQTTPublish(managerTopic, "{\"status\":\"offline\",\"managerWorldId\":\"" + managerWorldId + "\",\"time\":\"" + System.DateTime.Now.ToString("HH:mm:ss") + "\"}", false);
     }
     // <summary>
     // Logs a RESET signal when the script is destroyed, so the helper program knows the session ended.
@@ -194,19 +311,20 @@ public class UdonMQTTManager : UdonSharpBehaviour
     }
     // <summary>
     // Checks if the player is authorized upon joining the instance and sets the Owner
-    //  or deactivates the object otherwise.
+    //  or deactivates the object otherwise. With a security manager the object stays active for everyone:
+    //  the ingress role can move to this client later.
     // </summary>
     public override void OnPlayerJoined(VRCPlayerApi player)
     {
-        if (player.isLocal)
-            if (authorized)
-            {
-                Networking.SetOwner(Networking.LocalPlayer, this.gameObject); // Set ownership to the local player if authorized
-            }
-            else
-            {
-                this.gameObject.SetActive(false); // Disable the object if the user is not authorized
-            }
+        if (!player.isLocal) return;
+        if (authorized)
+        {
+            Networking.SetOwner(Networking.LocalPlayer, this.gameObject); // Set ownership to the local player if authorized
+        }
+        else if (securityManager == null)
+        {
+            this.gameObject.SetActive(false); // Disable the object if the user is not authorized
+        }
     }
     // <summary>
     // Sets the status display to offline and not ready when the local authorized player leaves.
@@ -215,12 +333,8 @@ public class UdonMQTTManager : UdonSharpBehaviour
     {
         if (player.isLocal)
         {
-            if (authorized)
-            {
-                _u_MQTTPublish(managerTopic, "{\"status\":\"offline\",\"managerWorldId\":\"" + managerWorldId + "\",\"time\":\"" + System.DateTime.Now.ToString("HH:mm:ss") + "\"}", false);
-            }
+            if (authorized) _u_PublishOffline();
         }
-
     }
 
     // <summary>
