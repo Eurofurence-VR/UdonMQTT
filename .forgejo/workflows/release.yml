@@ -33,7 +33,7 @@ jobs:
           python3 - <<'EOF'
           import os, re
           pattern = re.compile(
-              r'serializedUdonProgramAsset: \{fileID: \d+, guid: [a-f0-9]+, type: \d+\}')
+              r'serializedUdonProgramAsset: \{fileID: \d+, guid: [a-f0-9]+,\s*type: \d+\}')   # Unity wraps the line after the guid
           for root, _, files in os.walk('.'):
               for f in files:
                   if not f.endswith('.asset'): continue
