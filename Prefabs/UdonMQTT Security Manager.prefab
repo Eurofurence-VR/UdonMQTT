@@ -57,7 +57,7 @@ MonoBehaviour:
   _udonSharpBackingUdonBehaviour: {fileID: 8411502937204119304}
   ingressWhitelist: []
   autoSelectIngress: 1
-  ingressFromWhitelistOnly: 1
+  ingressFromWhitelistOnly: 0
   allowWhitelistedMasters: 0
   masterWhitelist: []
   debugMode: 0

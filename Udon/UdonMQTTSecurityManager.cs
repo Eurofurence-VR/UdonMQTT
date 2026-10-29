@@ -15,6 +15,11 @@
 //   instances; in Public and Group instances nobody is the instance owner, so there a
 //   whitelisted master manages, or nobody does and the automatic selection runs untouched.
 //
+// Who becomes the ingress: whoever a manager picks in-world, any present player. The inspector
+// lists only seed the automatic choice (the whitelisted player present longest) while nobody
+// has picked. `ingressFromWhitelistOnly` (off by default) locks the in-world pick to the lists
+// too, for worlds that want the bridge hard-wired in the editor.
+//
 // Trust model (details and sources in Documentation~/SECURITY.md):
 //   - Every client validates every change itself. The remotely callable surface is the four
 //     Net* methods; each one authorizes NetworkCalling.CallingPlayer, which the VRChat servers
@@ -73,8 +78,8 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
     private string[] ingressWhitelist = new string[0];
     [SerializeField, Tooltip("While no manager has chosen an ingress user, the whitelisted player who has been in the instance longest is it (one client at a time). Off = nobody is the ingress until a manager chooses.")]
     private bool autoSelectIngress = true;
-    [SerializeField, Tooltip("Managers may only choose whitelisted players as ingress. Off = any present player can be chosen (the automatic selection still only picks whitelisted players).")]
-    private bool ingressFromWhitelistOnly = true;
+    [SerializeField, Tooltip("OFF (default): a manager may pick any present player as the ingress in-world; the lists only seed the automatic choice. ON: the pick is locked to the whitelisted players too (the bridge is hard-wired in the editor).")]
+    private bool ingressFromWhitelistOnly = false;
 
     [Header("Who may manage")]
     [SerializeField, Tooltip("The instance owner may always manage. ON: the instance master may manage too, but only when their display name is on the master whitelist (below, or added in-world by the instance owner). OFF (default): owner only. isMaster alone is never trusted.")]

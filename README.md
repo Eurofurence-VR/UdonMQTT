@@ -62,7 +62,7 @@ Only players listed in `whitelistedUsers` will have an active `UdonMQTTManager`.
 |---|---|
 | `ingressWhitelist` | Players whose client may be the ingress. Empty = the `whitelistedUsers` of the registered managers. |
 | `autoSelectIngress` | While no manager has chosen, the whitelisted player who has been in the instance longest is the ingress (one client at a time). Off = nobody until a manager chooses. |
-| `ingressFromWhitelistOnly` | Managers may only choose whitelisted players. Off = any present player can be chosen (the automatic selection still only picks whitelisted players). |
+| `ingressFromWhitelistOnly` | **Off (default): a manager picks any present player in-world; the lists only seed the automatic choice.** On: the pick is locked to the whitelisted players too (the bridge is hard-wired in the editor). |
 | `allowWhitelistedMasters` | **Off (default): only the instance owner manages.** On: the instance master manages too, but only while their name is on the master whitelist. `isMaster` alone is never trusted. |
 | `masterWhitelist` | The masters trusted while the toggle is on. The instance owner can add more in-world (not kept between instances). |
 
