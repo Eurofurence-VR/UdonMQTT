@@ -192,6 +192,11 @@ The manager validates the session key on all commands except `"k"`. Up to 255 si
 
 ## Changes
 
+### 2.3.0
+
+- **Security manager**: the owner's pick is no longer locked to the editor whitelist by default (`ingressFromWhitelistOnly` OFF; ON hard-wires the bridge in the editor). The instance owner adds names to the ingress whitelist in-world (`_u_RequestWhitelistIngress`, 8, also names of players who have not joined yet). The **phone user** is its own role (`phoneUser`, `_u_RequestSetPhone` / `_u_RequestAutoPhone`, `_u_IsLocalPhone`, `_u_IsPhonePlayer`): the VR Phone's bot can be another client than the bridge. Two new network methods (`NetSetPhone`, `NetWhitelistIngress`), `NetState` carries the two new strings.
+- **No shipped names**: the manager's `whitelistedUsers` default and the manager prefab carried two accounts; both are empty now. List your own bridge account.
+
 ### 2.2.0
 
 - **UdonMQTTSecurityManager** + prefab: one active ingress client at a time, chosen automatically (the whitelisted player present longest) or by a manager; a kill switch; management by the instance owner, optionally by whitelisted masters (inspector toggle, default off); every change validated on every client against the calling player; late-joiner snapshot trusted only while a manager owns it; ownership refused to everyone else. Menu `OTT Labs -> UdonMQTT -> Add Security Manager To Scene`, custom inspector with configuration warnings and live state. `Documentation~/SECURITY.md` has the threat model.
