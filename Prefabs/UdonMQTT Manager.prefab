@@ -58,9 +58,7 @@ MonoBehaviour:
   managerTopicPrefix: udonmqtt/manager
   managerWorldId: ottlabs
   debugMode: 0
-  whitelistedUsers:
-  - VR Phone
-  - EurofurenceVR
+  whitelistedUsers: []
   statusDisplay: {fileID: 0}
 --- !u!114 &2553225867157265334
 MonoBehaviour:

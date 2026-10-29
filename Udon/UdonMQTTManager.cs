@@ -65,8 +65,8 @@ public class UdonMQTTManager : UdonSharpBehaviour
     private bool keyExchangeDone = false; // Used to check if the first key exchange has been done
     [SerializeField, Tooltip("Activate debug logging")]
     private bool debugMode = false; // Set to true to enable debug logs
-    [SerializeField, Tooltip("Player names for which this script will be active")]
-    private string[] whitelistedUsers = new string[] { "VR Phone", "EurofurenceVR" };
+    [SerializeField, Tooltip("Player names whose client may be the MQTT bridge. Ships empty (2.3): list your own bridge account here or on the Security Manager, which can also take names in-world.")]
+    private string[] whitelistedUsers = new string[0];
     [SerializeField, Tooltip("Optional (2.2). The UdonMQTT Security Manager decides which ONE whitelisted player is the active ingress and lets the instance owner (and whitelisted masters, if enabled) change that in-world. Without it every whitelisted player's client is authorized at once, as before.")]
     private UdonMQTTSecurityManager securityManager;
 
