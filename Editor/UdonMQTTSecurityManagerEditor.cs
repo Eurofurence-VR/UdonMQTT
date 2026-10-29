@@ -73,6 +73,7 @@ public class UdonMQTTSecurityManagerEditor : UnityEditor.Editor
             EditorGUILayout.LabelField("Runtime masters", Or(Get<string>(backing, "editorRuntimeMasters"), "none"));
             EditorGUILayout.LabelField("Runtime bridge list", Or(Get<string>(backing, "editorRuntimeIngress"), "none"));
             EditorGUILayout.LabelField("Phone", Or(Get<string>(backing, "editorPhone"), "nobody"));
+            EditorGUILayout.LabelField("Persistence", Or(Get<string>(backing, "editorPersist"), "off"));
             EditorGUILayout.LabelField("State", "seq " + Get<int>(backing, "editorSeq") + (Get<bool>(backing, "editorHaveState") ? ", validated" : ", defaults") + ", " + Get<int>(backing, "editorListeners") + " listener(s)");
             if (GUILayout.Button("Run _EDITOR_TEST", GUILayout.Height(22))) backing.SendCustomEvent("_EDITOR_TEST");
             Repaint();

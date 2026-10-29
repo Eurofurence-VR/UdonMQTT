@@ -64,6 +64,7 @@ Only players listed in `whitelistedUsers` will have an active `UdonMQTTManager`.
 | `autoSelectIngress` | While no manager has chosen, the whitelisted player who has been in the instance longest is the ingress (one client at a time). Off = nobody until a manager chooses. |
 | `ingressFromWhitelistOnly` | **Off (default): a manager picks any present player in-world; the lists only seed the automatic choice.** On: the pick is locked to the whitelisted players too (the bridge is hard-wired in the editor). |
 | `phoneUser` | Optional (2.3). The display name of the client that is the VR Phone (the bot in the phone's station) when that is not the bridge. Empty = the phone is whoever bridges. A manager SETs another name in-world (any present or absent player; a listed one under the lock), AUTO returns to this. |
+| `persistOwnerSettings` | Off (default). On (2.4): the instance owner's in-world lists and picks (ingress list, master list, SET bridge, SET phone) are saved in their PlayerData (VRChat persistence) whenever they change, and applied again when that same player owns the next instance from its start. Nobody else applies a save; the kill switch is not saved. Needs `com.vrchat.worlds` 3.7.4 or newer. |
 | `allowWhitelistedMasters` | **Off (default): only the instance owner manages.** On: the instance master manages too, but only while their name is on the master whitelist. `isMaster` alone is never trusted. |
 | `masterWhitelist` | The masters trusted while the toggle is on. The instance owner can add more in-world (not kept between instances). |
 
@@ -191,6 +192,10 @@ The manager validates the session key on all commands except `"k"`. Up to 255 si
 ---
 
 ## Changes
+
+### 2.4.0
+
+- **Saved lists** (`persistOwnerSettings`): the instance owner's in-world lists and picks go to their PlayerData on every change and come back when that player owns the next instance from its start (`OnPlayerRestored`, applied only while no state was received, broadcast like any change). Keys `UdonMQTT.ingress` / `.phone` / `.masters` / `.ingressList`; `_u_Persists()` for panels; the inspector's live block shows the state.
 
 ### 2.3.0
 

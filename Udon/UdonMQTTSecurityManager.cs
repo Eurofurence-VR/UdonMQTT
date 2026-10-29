@@ -30,6 +30,13 @@
 // nothing set the phone is whoever bridges. The role carries no MQTT trust: relayed data is still
 // accepted from the ingress only.
 //
+// Saved between instances (2.4, `persistOwnerSettings`): the in-world lists and picks (the ingress
+// list, the master list, the bridge and the phone SET) are written to the local player's PlayerData
+// (VRChat persistence) whenever they change while that player is the instance owner, and applied
+// again when that same player owns the next instance from its start (OnPlayerRestored, nobody has
+// sent a state yet). A player who is not the instance owner never applies a save; the kill switch is
+// not saved (an instance starts with MQTT on).
+//
 // Trust model (details and sources in Documentation~/SECURITY.md):
 //   - Every client validates every change itself. The remotely callable surface is the six
 //     Net* methods; each one authorizes NetworkCalling.CallingPlayer, which the VRChat servers
@@ -52,6 +59,7 @@
 using System;
 using UdonSharp;
 using UnityEngine;
+using VRC.SDK3.Persistence;
 using VRC.SDK3.UdonNetworkCalling;
 using VRC.SDKBase;
 using VRC.Udon.Common.Interfaces;
@@ -72,6 +80,11 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
     const float JOIN_STATE_DELAY = 2.5f;      // a joiner's behaviours are up by then (same as the project's blinds)
     const float RETAKE_DELAY = 1f;
     const string LOG_PREFIX = "[UdonMQTTSecurity]";
+    // PlayerData keys (2.4): the owner's saved lists and picks
+    const string PD_INGRESS = "UdonMQTT.ingress";
+    const string PD_PHONE = "UdonMQTT.phone";
+    const string PD_MASTERS = "UdonMQTT.masters";
+    const string PD_LIST = "UdonMQTT.ingressList";
 
     // _u_GetPhoneSource()
     public const int PHONE_INGRESS = 0;       // the phone is whoever bridges
@@ -105,6 +118,9 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
     [SerializeField, Tooltip("Masters trusted to manage while 'Allow Whitelisted Masters' is on. The instance owner can add more in-world (not saved between instances).")]
     private string[] masterWhitelist = new string[0];
 
+    [SerializeField, Tooltip("2.4: save the instance owner's in-world lists and picks (ingress list, master list, SET bridge, SET phone) in their PlayerData whenever they change, and apply them again when that player owns the next instance from its start. Nobody else applies a save; the kill switch is not saved.")]
+    private bool persistOwnerSettings = false;
+
     [SerializeField, Tooltip("Log every accepted and rejected change.")]
     private bool debugMode = false;
 
@@ -128,6 +144,8 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
     private int _seq = 0;
     private int _seqBy = 0;
     private bool _haveState = false;          // a validated state (snapshot or NetState) has arrived
+    private bool _restored = false;           // the local player's PlayerData is loaded (writes before that would be overwritten)
+    private string _pdLast = "";              // what was last written to PlayerData (every write sends all keys: write on change only)
 
     // Resolved from the state and the players present
     private string _ingressName = "";
@@ -254,6 +272,56 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
     {
         _u_Reevaluate(true);
         _u_ScheduleRetake();
+    }
+
+    // The local player's PlayerData is loaded (2.4). The instance owner's saved lists and picks are applied when nobody
+    // has sent a state yet - the owner is starting this instance - and go out to the others like any change.
+    public override void OnPlayerRestored(VRCPlayerApi player)
+    {
+        _u_EnsureInit();
+        if (player == null || !player.isLocal) return;
+        _restored = true;
+        if (!persistOwnerSettings || !player.isInstanceOwner || _haveState) return;
+        string ingress = "";
+        string phone = "";
+        string masters = "";
+        string list = "";
+        bool any = false;
+        if (PlayerData.TryGetString(player, PD_INGRESS, out ingress)) any = true;
+        if (PlayerData.TryGetString(player, PD_PHONE, out phone)) any = true;
+        if (PlayerData.TryGetString(player, PD_MASTERS, out masters)) any = true;
+        if (PlayerData.TryGetString(player, PD_LIST, out list)) any = true;
+        if (!any) return;
+        _u_Accept(_seq + 1, player.playerId);
+        _override = _u_Clip(ingress);
+        _phoneOverride = _u_Clip(phone);
+        _u_SplitMasters(masters);
+        _u_SplitIngressList(list);
+        _u_AfterChange("the owner's saved lists and picks restored");
+        _u_ScheduleStateSend(1f);
+    }
+
+    public bool _u_Persists()
+    {
+        return persistOwnerSettings;
+    }
+
+    // Writes the state to the instance owner's PlayerData when it changed (only after the local restore, only the owner).
+    private void _u_PersistIfOwner()
+    {
+        if (!persistOwnerSettings || !_restored) return;
+        VRCPlayerApi local = Networking.LocalPlayer;
+        if (!Utilities.IsValid(local) || !local.isInstanceOwner) return;
+        string masters = _u_JoinMasters();
+        string list = _u_JoinIngressList();
+        string all = _override + "\n|" + _phoneOverride + "\n|" + masters + "\n|" + list;
+        if (all == _pdLast) return;
+        _pdLast = all;
+        PlayerData.SetString(PD_INGRESS, _override);
+        PlayerData.SetString(PD_PHONE, _phoneOverride);
+        PlayerData.SetString(PD_MASTERS, masters);
+        PlayerData.SetString(PD_LIST, list);
+        if (debugMode) Debug.Log(LOG_PREFIX + " Saved the owner's lists and picks to PlayerData.");
     }
 
     // ------------------------------------------------------------------
@@ -908,6 +976,7 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
         _haveState = true;
         if (debugMode) Debug.Log(LOG_PREFIX + " " + what + " (seq " + _seq + ")");
         _u_Reevaluate(true);
+        _u_PersistIfOwner();
         if (_u_IsLocalAuthority())
         {
             // the snapshot follows: write it if we hold the object, else take it (the transfer event serializes)
@@ -1016,6 +1085,7 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
     [NonSerialized] public string editorRuntimeMasters = "";
     [NonSerialized] public string editorRuntimeIngress = "";
     [NonSerialized] public string editorPhone = "";
+    [NonSerialized] public string editorPersist = "";
     [NonSerialized] public string editorObjectOwner = "";
     [NonSerialized] public string editorInstanceOwner = "";
     [NonSerialized] public string editorMaster = "";
@@ -1038,6 +1108,7 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
         editorRuntimeMasters = _u_JoinMasters().Replace("\n", ", ");
         editorRuntimeIngress = _u_JoinIngressList().Replace("\n", ", ");
         editorPhone = (_phoneName.Length == 0 ? "nobody" : _phoneName + (_phonePlayerId >= 0 ? " (#" + _phonePlayerId + ")" : " (absent)")) + "  [" + _u_PhoneSourceName(_phoneSource) + "]";
+        editorPersist = !persistOwnerSettings ? "off" : (!_restored ? "waiting for the local restore" : (_pdLast.Length > 0 ? "saved" : "nothing written yet"));
         VRCPlayerApi owner = Networking.GetOwner(gameObject);
         editorObjectOwner = Utilities.IsValid(owner) ? owner.displayName : "";
         editorInstanceOwner = _u_InstanceOwnerName();
