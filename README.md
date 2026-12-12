@@ -193,6 +193,10 @@ The manager validates the session key on all commands except `"k"`. Up to 255 si
 
 ## Changes
 
+### 2.4.2
+
+- The editor self test (`_EDITOR_TEST`) uses neutral player names. No change in behaviour.
+
 ### 2.4.1
 
 - Comments and docs describe the code only. No change in behaviour.
