@@ -1124,7 +1124,7 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
     {
         _u_EnsureInit();
         bool ok = true;
-        if (!_u_SameName("Cyrus․Otter ", "Cyrus.Otter")) { ok = false; Debug.LogError(LOG_PREFIX + " _EDITOR_TEST: U+2024 / trim normalization failed"); }
+        if (!_u_SameName("Sample․Player ", "Sample.Player")) { ok = false; Debug.LogError(LOG_PREFIX + " _EDITOR_TEST: U+2024 / trim normalization failed"); }
         string savedMasters = _u_JoinMasters();
         _u_SplitMasters("Alpha\n\n  Beta  \nGamma\nDelta\nEpsilon\nZeta\nEta\nTheta\nIota\nKappa");
         if (_runtimeCount != MAX_RUNTIME_MASTERS || _runtimeMasters[1] != "Beta") { ok = false; Debug.LogError(LOG_PREFIX + " _EDITOR_TEST: master list parse failed (" + _runtimeCount + ")"); }
