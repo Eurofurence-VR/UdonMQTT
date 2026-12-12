@@ -193,6 +193,10 @@ The manager validates the session key on all commands except `"k"`. Up to 255 si
 
 ## Changes
 
+### 2.4.1
+
+- Comments and docs describe the code only. No change in behaviour.
+
 ### 2.4.0
 
 - **Saved lists** (`persistOwnerSettings`): the instance owner's in-world lists and picks go to their PlayerData on every change and come back when that player owns the next instance from its start (`OnPlayerRestored`, applied only while no state was received, broadcast like any change). Keys `UdonMQTT.ingress` / `.phone` / `.masters` / `.ingressList`; `_u_Persists()` for panels; the inspector's live block shows the state.
