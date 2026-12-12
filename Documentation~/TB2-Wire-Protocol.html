@@ -373,7 +373,7 @@ html[data-device="mobile"] td .rec { font-size: 0.85rem; }
   </div>
 
   <div class="note">
-    <p>The <code>|</code> terminator replaced Enter on 2026-07-12. It is printable ASCII outside the base64 alphabet, so it can never submit VRChat UI even if a text field has focus. It is the only terminator; stray <code>\n</code> or <code>\r</code> from a human keypress are skipped by the decoder like any other non-base64 character.</p>
+    <p>Records end with <code>|</code>, not Enter. It is printable ASCII outside the base64 alphabet, so it can never submit VRChat UI even if a text field has focus. It is the only terminator; stray <code>\n</code> or <code>\r</code> from a human keypress are skipped by the decoder like any other non-base64 character.</p>
   </div>
 </section>
 
@@ -445,7 +445,7 @@ public static string FrameAck(char tag, int connectionId) =&gt;
       <tr>
         <td>Manager presence<br><code>udonmqtt/manager/&lt;managerWorldId&gt;/&lt;md5(name)&gt;</code><br><span class="dim">world to broker, not retained</span></td>
         <td><code class="rec">p&lt;state&gt;,&lt;unixSeconds&gt;,&lt;len&gt;:&lt;managerWorldId&gt;;</code><br><code class="rec">p1,1788012345,6:ef2026;</code></td>
-        <td>state 1 online, 0 offline; same record on both transitions. The player is identified only by the md5 hash in the topic. Replaced the JSON <code>status / managerWorldId / time</code> payload on 2026-08-29.</td>
+        <td>state 1 online, 0 offline; same record on both transitions. The player is identified only by the md5 hash in the topic.</td>
       </tr>
       <tr>
         <td>PlayerStats<br><code>udonmqtt/playerstats</code><br><span class="dim">world to broker, retained, every 10 s</span></td>

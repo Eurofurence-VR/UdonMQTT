@@ -36,7 +36,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     bool[] connectionIsMQTT;
 
     // TB2 decoder state (allocated once in _u_EnsureInit)
-    private int[] _b64Val;                  // 128-entry base64 LUT, -1 = skip (subsumes the old stray-char filter)
+    private int[] _b64Val;                  // 128-entry base64 LUT, -1 = skip (also filters stray keystrokes)
     private char[] _decodeBuf;              // decoded container buffer (max 8190 chars for a MAX_B64_LINE line)
 
     // TB2 observability. Public so editor tooling can read them; never serialized.
@@ -339,8 +339,8 @@ public class UdonMQTTManager : UdonSharpBehaviour
 
     // <summary>
     // Handles a received connection key (TB2 'k' record) — the helper's pong and key rotation.
-    // Same semantics as the old JSON T:"k" message: latch the key, mark online, notify
-    // waiting connections after a lost helper comes back.
+    // Latches the key, marks online, and notifies waiting connections after a lost
+    // helper comes back.
     // </summary>
     private void _u_HandleKey(string newConnectionKey)
     {
@@ -421,7 +421,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     // Streaming base64 + UTF-8 decoder: base64 chars fold into a 6-bit accumulator, each
     // completed byte folds through UTF-8 sequence state, completed code points are written
     // to the preallocated char buffer. One pass, no intermediate strings, one allocation.
-    // Non-base64 chars are skipped (the old stray-keystroke filter, for free via the LUT).
+    // Non-base64 chars are skipped (stray keystrokes are filtered for free via the LUT).
     // Invalid UTF-8 (bad lead/continuation bytes, surrogate-range or out-of-range code
     // points) is dropped without emitting, so a corrupt line can never hand invalid
     // UTF-16 to consumers — the record length check downstream then fails the line safe.

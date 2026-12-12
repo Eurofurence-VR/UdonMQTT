@@ -80,9 +80,9 @@ lamps.
 ### The subscribe loop
 
 Subscribing cannot succeed until the manager is authorized, online and past key
-exchange, so it retries. The loop follows the project rule for delayed loops: a
-terminate flag checked at the top and an armed guard so a second start cannot
-double the tick rate. It stops on any of
+exchange, so it retries. The loop is a guarded delayed loop: a terminate flag
+checked at the top and an armed guard so a second start cannot double the tick
+rate. It stops on any of
 
 - a successful subscribe,
 - no manager assigned,

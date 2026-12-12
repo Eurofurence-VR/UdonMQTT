@@ -25,11 +25,11 @@ public static class UdonMQTTEditorDriver
     private const string PREF_ALLOW_UNTRUSTED = "UdonMQTT.Editor.AllowUntrusted";
 
     // ── Per-project settings storage ──────────────────────────────────────────
-    // Settings live in EditorUserSettings (UserSettings/, per project, per user).
-    // Older driver versions used global EditorPrefs, which are shared across ALL
-    // Unity projects — a broker change in one project silently changed every
-    // other project's driver. Legacy values migrate on first access; the global
-    // keys are left untouched for projects still running the old driver.
+    // Settings live in EditorUserSettings (UserSettings/, per project, per user),
+    // not in global EditorPrefs, which are shared across ALL Unity projects - a
+    // broker change in one project would silently change every other project's
+    // driver. Legacy EditorPrefs values migrate on first access; the global keys
+    // are left untouched for projects that still read them.
     private static string GetPrefString(string key, string fallback)
     {
         var v = EditorUserSettings.GetConfigValue(key);
@@ -520,7 +520,7 @@ public static class UdonMQTTEditorDriver
             _client.ApplicationMessageReceivedAsync += e =>
             {
                 var topic = e.ApplicationMessage.Topic;
-                // FIX: use ToArray() to copy just the segment (not the whole backing buffer)
+                // ToArray() copies just the segment (not the whole backing buffer)
                 var payloadBytes = e.ApplicationMessage.PayloadSegment.ToArray();
 
                 EditorApplication.delayCall += () =>
@@ -691,7 +691,7 @@ public static class UdonMQTTEditorDriver
 
         if (clientToDispose == null) { UdonMQTTEditorSettingsWindow.RepaintIfOpen(); return; }
 
-        // FIX: disconnect gracefully, then dispose after the task completes
+        // Disconnect gracefully, then dispose after the task completes
         if (clientToDispose.IsConnected)
         {
             clientToDispose.DisconnectAsync()

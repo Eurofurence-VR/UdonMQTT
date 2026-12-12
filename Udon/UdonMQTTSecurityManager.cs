@@ -77,7 +77,7 @@ public class UdonMQTTSecurityManager : UdonSharpBehaviour
     const int MAX_NAME_UNITS = 32;            // display names are 4-15 chars plus a 4-char platform tag at most
     const int MAX_MASTERS_UNITS = MAX_RUNTIME_MASTERS * (MAX_NAME_UNITS + 1);
     const float TICK_SECONDS = 5f;            // safety net for isMaster flips without an event
-    const float JOIN_STATE_DELAY = 2.5f;      // a joiner's behaviours are up by then (same as the project's blinds)
+    const float JOIN_STATE_DELAY = 2.5f;      // a joiner's behaviours are up by then
     const float RETAKE_DELAY = 1f;
     const string LOG_PREFIX = "[UdonMQTTSecurity]";
     // PlayerData keys (2.4): the owner's saved lists and picks
