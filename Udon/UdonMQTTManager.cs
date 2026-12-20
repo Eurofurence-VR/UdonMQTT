@@ -339,13 +339,17 @@ public class UdonMQTTManager : UdonSharpBehaviour
 
     // <summary>
     // Handles a received connection key (TB2 'k' record) — the helper's pong and key rotation.
-    // Latches the key, marks online, and notifies waiting connections after a lost
-    // helper comes back.
+    // Latches the key, marks online, and notifies the connections when a lost helper comes
+    // back or a new helper session takes over. Helper keys read "<session>-<key>": rotations
+    // keep the session part, a restarted helper brings a new one and has none of the old
+    // subscriptions, so the connections subscribe again although no pong was missed.
     // </summary>
     private void _u_HandleKey(string newConnectionKey)
     {
+        bool newSession = false;
         if (connectionKey != newConnectionKey)
         {
+            newSession = keyExchangeDone && _u_KeySession(newConnectionKey) != _u_KeySession(connectionKey);
             connectionKey = newConnectionKey;
             keyExchangeDone = true;
             if (debugMode) Debug.Log(LOG_PREFIX + " New key received: " + connectionKey);
@@ -354,40 +358,61 @@ public class UdonMQTTManager : UdonSharpBehaviour
         if (online == false)
         {
             online = true;
-            Debug.Log(DATA_PREFIX + " ONLINE");
-            // Status JSON so the helper app always sees the current session.
-            // Same topic and payload shape as the offline notice in OnPlayerLeft.
-            // Cold path (once per online transition) - JSON here is fine.
-            // LocalPlayer null-guard: editor injection can reach this without a player.
-            if (Networking.LocalPlayer != null)
-            {
-                DataDictionary status = new DataDictionary();
-                status["status"] = "online";
-                status["managerWorldId"] = managerWorldId;
-                status["time"] = System.DateTime.Now.ToString("HH:mm:ss");
-
-                if (VRCJson.TrySerializeToJson(status, JsonExportType.Minify, out DataToken statusResult))
-                {
-                    _u_MQTTPublish(managerTopic, statusResult.String, false);
-                }
-            }
-
+            _u_AnnounceOnline();
             if (debugMode) Debug.Log(LOG_PREFIX + " Pong received. We are now online.");
 
             if (connectionLost)
             {
                 if (debugMode) Debug.Log(LOG_PREFIX + " Recovering from lost connection.");
                 connectionLost = false;
-                for (int i = 0; i < MAX_USABLE_CONNECTIONS; i++)
-                {
-                    if (connectionRequesters[i] != null)
-                        connectionRequesters[i].SendCustomEventDelayedSeconds("_u_HelperReconnected", 1f);
-                }
+                _u_NotifyHelperReconnected();
             }
+        }
+        else if (newSession)
+        {
+            if (debugMode) Debug.Log(LOG_PREFIX + " New helper session: the connections subscribe again.");
+            _u_AnnounceOnline();
+            _u_NotifyHelperReconnected();
         }
 
         awaitingPong = false;
         secondsSinceAwaitingPong = 0;
+    }
+
+    // The text before the first '-' of a connection key; empty for a helper that sends untagged keys.
+    private string _u_KeySession(string key)
+    {
+        if (key == null) return "";
+        int dash = key.IndexOf('-');
+        return dash > 0 ? key.Substring(0, dash) : "";
+    }
+
+    // ONLINE for the helper's log tail, plus the status JSON so the helper app always sees the
+    // current session. Same topic and payload shape as the offline notice in OnPlayerLeft.
+    // Cold path (once per online transition or helper session) - JSON here is fine.
+    private void _u_AnnounceOnline()
+    {
+        Debug.Log(DATA_PREFIX + " ONLINE");
+        // LocalPlayer null-guard: editor injection can reach this without a player.
+        if (Networking.LocalPlayer == null) return;
+        DataDictionary status = new DataDictionary();
+        status["status"] = "online";
+        status["managerWorldId"] = managerWorldId;
+        status["time"] = System.DateTime.Now.ToString("HH:mm:ss");
+
+        if (VRCJson.TrySerializeToJson(status, JsonExportType.Minify, out DataToken statusResult))
+        {
+            _u_MQTTPublish(managerTopic, statusResult.String, false);
+        }
+    }
+
+    private void _u_NotifyHelperReconnected()
+    {
+        for (int i = 0; i < MAX_USABLE_CONNECTIONS; i++)
+        {
+            if (connectionRequesters[i] != null)
+                connectionRequesters[i].SendCustomEventDelayedSeconds("_u_HelperReconnected", 1f);
+        }
     }
 
     // <summary>

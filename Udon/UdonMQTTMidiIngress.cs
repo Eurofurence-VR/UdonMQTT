@@ -19,7 +19,8 @@ using UnityEngine;
 // Acknowledgements are log lines the bridge tails:
 //   [UdonMQTT] MACK <seq>   frame accepted (repeated for a duplicate, whose payload is dropped)
 //   [UdonMQTT] MNAK <seq>   frame arrived incomplete or corrupt; the bridge resends it right away
-//   [UdonMQTT] MRDY <seq>   once per readyIntervalSeconds without traffic: the last accepted seq, -1 = none
+//   [UdonMQTT] MRDY <seq>   once per readyIntervalSeconds without traffic, checked again a few rendered frames
+//                           later and after any frame time hike: the last accepted seq, -1 = none
 //
 // VRChat's PortMidi adapter reads at most 128 events per frame and overruns its buffer beyond that, so the
 // bridge caps a frame at 64 events: even a frame and its resend waiting together stay within the limit.
@@ -55,6 +56,16 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
     private int _lastSeq = -1;
     private float _lastActivity;
     private bool _readyLoopArmed;
+
+    // An idle tick logs MRDY only after a check a few rendered frames later, and only when those frames
+    // came quickly: MIDI events that waited during a frame time hike reach this behaviour after the
+    // first frame that follows it, and an MRDY in that frame would report a frame missing that is about
+    // to arrive. Every hike between the tick and the check moves the check past it.
+    const int READY_CONFIRM_FRAMES = 2;
+    const float READY_CONFIRM_MAX_SECONDS = 0.5f;
+    const int READY_CONFIRM_MAX_RETRIES = 10;
+    private float _readyConfirmStart;
+    private int _readyConfirmRetries;
 
     private int _framesOk;
     private int _framesBad;
@@ -297,11 +308,34 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
 
     public void _u_ReadyTick()
     {
-        _readyLoopArmed = false;
         if (_u_Active() && Time.realtimeSinceStartup - _lastActivity >= readyIntervalSeconds)
+        {
+            // the loop stays armed through the check
+            _readyConfirmStart = Time.realtimeSinceStartup;
+            _readyConfirmRetries = 0;
+            SendCustomEventDelayedFrames(nameof(_u_ReadyConfirm), READY_CONFIRM_FRAMES);
+            return;
+        }
+        _readyLoopArmed = false;
+        _u_ArmReadyLoop();
+    }
+
+    public void _u_ReadyConfirm()
+    {
+        float now = Time.realtimeSinceStartup;
+        if (now - _readyConfirmStart > READY_CONFIRM_MAX_SECONDS && _readyConfirmRetries < READY_CONFIRM_MAX_RETRIES)
+        {
+            // a frame time hike fell between the tick and now: check again a few frames after it
+            _readyConfirmRetries++;
+            _readyConfirmStart = now;
+            SendCustomEventDelayedFrames(nameof(_u_ReadyConfirm), READY_CONFIRM_FRAMES);
+            return;
+        }
+        if (_u_Active() && now - _lastActivity >= readyIntervalSeconds)
         {
             Debug.Log(DATA_PREFIX + " MRDY " + _lastSeq);
         }
+        _readyLoopArmed = false;
         _u_ArmReadyLoop();
     }
 }

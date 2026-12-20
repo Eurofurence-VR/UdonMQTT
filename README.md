@@ -16,7 +16,7 @@ VRChat does not allow outbound network connections from Udon. UdonMQTT works aro
 
 - **Egress (Udon -> Broker):** `UdonMQTTManager` writes structured commands to the Unity log (`Debug.Log`) using the `[UdonMQTT]` prefix. The helper app tails the Unity log file and executes the corresponding MQTT operations.
 - **Ingress (Broker -> Udon):** The helper app types base64-encoded TB2 lines into the VRChat window via keyboard simulation. `UdonMQTTManager` reads `Input.inputString` each frame, accumulates characters until a `|`, then decodes and dispatches the records.
-- **MIDI ingress (2.5):** alternatively the helper app sends the same TB2 lines as framed Note On / Note Off / Control Change events over a virtual MIDI port. `UdonMQTTMidiIngress` reassembles them and hands each line to the manager's record parser. Both channels are open at the same time; the helper app chooses (UdonMQTT-Bridge 1.4+, `IngressMode`). See [MIDI ingress](#5-midi-ingress-optional-25).
+- **MIDI ingress (2.5):** alternatively the helper app sends the same TB2 lines as framed Note On / Note Off / Control Change events over a virtual MIDI port. `UdonMQTTMidiIngress` reassembles them and hands each line to the manager's record parser. Both channels are open at the same time; the helper app chooses (UdonMQTT-Bridge 1.4+, `IngressMode`; MIDI is the default since 1.5). See [MIDI ingress](#5-midi-ingress-25).
 
 The helper app must be running on the same machine as VRChat.
 
@@ -77,15 +77,22 @@ Panels talk to it through its `_u_` API: `_u_CanLocalManage()`, `_u_LocalRole()`
 
 **Lists and names (2.3).** The inspector lists are the pre-whitelist. The instance owner adds names on top in-world (`_u_RequestWhitelistIngress`, 8 at most, not kept between instances), including names of players who have not joined yet, so a bot that arrives later is picked by AUTO or allowed under the lock. The lock `ingressFromWhitelistOnly` is the only thing that makes the lists exclusive. The package ships no names: the manager's `whitelistedUsers` default is empty (a shipped name could bridge into every world that kept the default).
 
-### 5. MIDI ingress (optional, 2.5)
+### 5. MIDI ingress (2.5)
 
 Faster than the keyboard channel (one frame of up to 147 bytes per rendered frame: about 2.7 KB/s at 20 fps, 13-17 KB/s unlocked, against about 600 B/s of the keyboard budget). Nothing to do in a world that uses the Manager prefab: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager.
 
-On the bridge machine:
+UdonMQTT-Bridge 1.5 sends over MIDI by default (`IngressMode` `midi`, `MidiDeviceName` `UdonMQTT`); with 1.4 set `IngressMode` to `midi`. On the bridge machine:
 
-1. A virtual MIDI port, e.g. a loopMIDI port named `UdonMQTT`, with loopMIDI's **feedback detection off** (it mutes the port under this traffic).
-2. VRChat started with `--midi=UdonMQTT`.
-3. UdonMQTT-Bridge 1.4 or newer with `IngressMode` `midi` and `MidiDeviceName` `UdonMQTT`.
+1. Install [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html). On its **Setup** tab type `UdonMQTT` as the new port name (1) and click **+** (2); the port appears in the list (3).
+
+   ![loopMIDI Setup tab: the UdonMQTT port](Documentation~/images/loopmidi-port.png)
+
+2. On the **Advanced** tab untick **Feedback-Detection**. Under the bridge's traffic it mutes the port, and every frame is lost until the port is unmuted.
+
+   ![loopMIDI Advanced tab: Feedback-Detection off](Documentation~/images/loopmidi-feedback-off.png)
+
+3. Start VRChat with `--midi=UdonMQTT` (VRChat opens the first MIDI input whose name contains that text).
+4. Start UdonMQTT-Bridge. The keyboard channel stays open in the world; the bridge types only with `IngressMode` `keyboard` or with its opt-in `MidiFallbackToKeyboard`.
 
 | Field | Description |
 |---|---|
@@ -142,7 +149,7 @@ Your script receives the following events from `UdonMQTTManager`:
 | `_u_MQTTDataReceived` | A message arrived. Read `mqttData` (string) from the program variable. |
 | `_u_MQTTUnsubscribedTopic` | Broker confirmed unsubscription. Also sent (2.2) to every subscriber when this client stops being the ingress: the slot is void, subscribe again once `IsAuthorized` is true again. |
 | `_u_MQTTResubscribedTopic` | Resubscription confirmed after `_u_MQTTResubscribe`. |
-| `_u_HelperReconnected` | Helper app reconnected after a lost connection. Use this to re-issue subscriptions if needed. |
+| `_u_HelperReconnected` | Helper app reconnected after a lost connection, or a restarted helper took over (2.5.1). Its subscriptions are gone: re-issue them here. |
 
 ### Authorization at runtime (2.2)
 
@@ -179,7 +186,7 @@ This section is for helper app authors.
 
 ### Outbound commands (Udon -> helper, via Unity log)
 
-All log lines start with `[UdonMQTT]`. The session key is a 16-character random alphanumeric string exchanged at startup.
+All log lines start with `[UdonMQTT]`. `<key>` is the connection key from the helper's last `k` record. UdonMQTT-Bridge 1.5+ sends `<session>-<key>`: the session part stays the same across key rotations and changes when the helper restarts. On a new session part the manager logs `ONLINE`, republishes its status and calls `_u_HelperReconnected` on every connection, so the consumers subscribe again with the new helper (2.5.1).
 
 | Log line | Meaning |
 |---|---|
@@ -193,7 +200,7 @@ All log lines start with `[UdonMQTT]`. The session key is a 16-character random 
 | `[UdonMQTT] <key> RESUB <id> <topic_b64>` | Move slot `id` to a new topic. |
 | `[UdonMQTT] MACK <seq>` | MIDI frame `seq` accepted (repeated for a duplicate). |
 | `[UdonMQTT] MNAK <seq>` | MIDI frame `seq` arrived incomplete or corrupt -- send it again. |
-| `[UdonMQTT] MRDY <seq>` | No MIDI traffic for a second; `seq` is the last accepted frame (-1 = none). |
+| `[UdonMQTT] MRDY <seq>` | No MIDI traffic for a second (checked again a few rendered frames later and after any frame time hike); `seq` is the last accepted frame (-1 = none). |
 
 Topics and payloads are base64-encoded UTF-16 LE strings.
 
@@ -223,15 +230,21 @@ The MIDI channel carries the same TB2 lines as UTF-8 bytes (no base64). A line i
 | Data | Note On / Note Off | 19 payload bits per event: number (bits 0..6), velocity (7..13), channel (14..17), Note Off = bit 18. Bytes packed LSB first, the last event zero padded; `ceil(len*8/19)` events. |
 | Trailer | Control Change | channel = `checksum>>14` (bit 3 clear), number = `checksum & 127`, value = `(checksum>>7) & 127` |
 
-`checksum` is Fletcher-16 over `seq`, `flags` (`SOL<<1 | EOL`), `len` and the payload bytes. `SOL` starts a line, `EOL` completes it and hands it to the parser. A frame with the last accepted `seq` is a duplicate: acknowledged, not delivered. VRChat's PortMidi adapter reads at most 128 events per rendered frame and overruns its buffer beyond that (after which VRChat's MIDI input stays dead until the client restarts), so a helper must keep at most 128 unread events: UdonMQTT-Bridge sends frames of at most 64 events (147 payload bytes), one at a time, and resends only on `MNAK` or on an `MRDY` that reports the frame missing at least 1.5 s after it was sent.
+`checksum` is Fletcher-16 over `seq`, `flags` (`SOL<<1 | EOL`), `len` and the payload bytes. `SOL` starts a line, `EOL` completes it and hands it to the parser. A frame with the last accepted `seq` is a duplicate: acknowledged, not delivered. VRChat's PortMidi adapter reads at most 128 events per rendered frame and overruns its buffer beyond that (the events of that read are lost and VRChat's MIDI input can stay dead until the client restarts), so a helper must keep at most 128 unread events: UdonMQTT-Bridge sends frames of at most 64 events (147 payload bytes), one at a time, and resends only on `MNAK` or when two `MRDY` lines report the frame missing (after a frame time hike the first `MRDY` can come before VRChat hands over the waiting events, with the frame's `MACK` right after it).
 
 ---
 
 ## Changes
 
+### 2.5.1
+
+- A restarted helper is recognized without a pong timeout: the manager compares the session part of the connection key (`<session>-<key>`, UdonMQTT-Bridge 1.5+) and on a change logs `ONLINE`, republishes its status and calls `_u_HelperReconnected` on every connection. Before, a helper restarted within the 15 s pong timeout left the world with subscriptions the new helper did not have. Untagged keys keep the 2.5.0 behaviour.
+- Documentation: the loopMIDI setup with screenshots; UdonMQTT-Bridge 1.5 uses MIDI ingress by default.
+- `MRDY` waits for a check a few rendered frames later and moves past every frame time hike in between. After a hike VRChat hands over the MIDI events that waited during it after the first frame, so an `MRDY` in that frame reported a frame missing that was about to arrive, and the helper resent it (the world dropped the duplicate).
+
 ### 2.5.0
 
-- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app can send TB2 lines over a virtual MIDI port instead of typing them (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+ with `IngressMode` `midi`). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`; the keyboard channel stays open. See [MIDI ingress](#5-midi-ingress-optional-25).
+- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app can send TB2 lines over a virtual MIDI port instead of typing them (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+ with `IngressMode` `midi`). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`; the keyboard channel stays open. See [MIDI ingress](#5-midi-ingress-25).
 - `UdonMQTTManager._u_IngestContainer(string)`: feeds a decoded TB2 line from another ingress into the record parser (active ingress client only).
 - `_u_MQTTSubscribe` accepts the slot's own requester again. Consumers re-subscribe in `_u_HelperReconnected`; before, that call was refused for the still-held slot, so a world needed a rejoin after a helper restart.
 
