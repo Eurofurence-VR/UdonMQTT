@@ -1,6 +1,6 @@
 # UdonMQTT
 
-MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world -- commands leave via the Unity log file, messages arrive via keyboard stream -- with a full in-Editor driver for testing without leaving Unity.
+MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world -- commands leave via the Unity log file, messages arrive via keyboard stream or MIDI -- with a full in-Editor driver for testing without leaving Unity.
 
 ---
 
@@ -9,12 +9,14 @@ MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker int
 ```
 VRChat World (Udon)  --log file-->  Helper App  <-MQTT->  Broker
 VRChat World (Udon)  <-keyboard--  Helper App
+VRChat World (Udon)  <---MIDI----  Helper App   (2.5, VRChat started with --midi=<port>)
 ```
 
 VRChat does not allow outbound network connections from Udon. UdonMQTT works around this using two separate channels:
 
 - **Egress (Udon -> Broker):** `UdonMQTTManager` writes structured commands to the Unity log (`Debug.Log`) using the `[UdonMQTT]` prefix. The helper app tails the Unity log file and executes the corresponding MQTT operations.
-- **Ingress (Broker -> Udon):** The helper app types base64-encoded JSON into the VRChat window via keyboard simulation. `UdonMQTTManager` reads `Input.inputString` each frame, accumulates characters until a newline, then decodes and dispatches the message.
+- **Ingress (Broker -> Udon):** The helper app types base64-encoded TB2 lines into the VRChat window via keyboard simulation. `UdonMQTTManager` reads `Input.inputString` each frame, accumulates characters until a `|`, then decodes and dispatches the records.
+- **MIDI ingress (2.5):** alternatively the helper app sends the same TB2 lines as framed Note On / Note Off / Control Change events over a virtual MIDI port. `UdonMQTTMidiIngress` reassembles them and hands each line to the manager's record parser. Both channels are open at the same time; the helper app chooses (UdonMQTT-Bridge 1.4+, `IngressMode`). See [MIDI ingress](#5-midi-ingress-optional-25).
 
 The helper app must be running on the same machine as VRChat.
 
@@ -26,7 +28,8 @@ The helper app must be running on the same machine as VRChat.
 |---|---|
 | `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), reads keyboard-streamed JSON (ingress), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
 | `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client. Connects to a real broker during Play Mode, intercepts `[UdonMQTT]` log lines, and sends responses directly into `UdonMQTTManager` -- no helper app needed for testing. |
-| `UdonMQTT Manager.prefab` | Pre-configured prefab with `UdonMQTTManager` ready to drop into a scene. |
+| `UdonMQTT Manager.prefab` | Pre-configured prefab with `UdonMQTTManager` ready to drop into a scene. Since 2.5 its child `MIDI Ingress` carries the MIDI receiver. |
+| `UdonMQTTMidiIngress` (Udon, 2.5) | Receives TB2 lines over MIDI (with a VRC Midi Listener on the same object), checks every frame, acknowledges it in the log and feeds complete lines to `UdonMQTTManager._u_IngestContainer`. Only the active ingress client listens. |
 | `UdonMQTTSecurityManager` (Udon, 2.2) | Optional. Decides which ONE whitelisted player is the active ingress (bridge) and who may change that in-world: the instance owner, plus whitelisted masters when enabled. Validates every change on every client. See [Security manager](#4-security-manager-optional-22) and `Documentation~/SECURITY.md`. |
 | `UdonMQTT Security Manager.prefab` | The security manager, ready to drop in (`OTT Labs -> UdonMQTT -> Add Security Manager To Scene` adds and wires it). |
 
@@ -73,6 +76,24 @@ Who may manage in-world: the **instance owner** always (VRChat sets `isInstanceO
 Panels talk to it through its `_u_` API: `_u_CanLocalManage()`, `_u_LocalRole()` (0 player, 1 master, 2 trusted master, 3 instance owner), `_u_GetIngressName()` / `_u_GetIngressPlayerId()` / `_u_GetIngressSource()` (0 OFF, 1 NONE, 2 AUTO, 3 SET), `_u_GetEnabled()`, `_u_RequestSetIngress(name)`, `_u_RequestAutoIngress()`, `_u_RequestSetEnabled(bool)`, `_u_RequestWhitelistMaster(name, add)`, `_u_IsMasterWhitelisted(name)`, `_u_RuntimeMasterCount()` / `_u_RuntimeMasterAt(i)`, `_u_StaticMasterCount()` / `_u_StaticMasterAt(i)`, `_u_InstanceOwnerName()`, `_u_MasterName()`. Since 2.3: `_u_RequestSetPhone(name)` / `_u_RequestAutoPhone()`, `_u_GetPhoneName()` / `_u_GetPhonePlayerId()` (-1 while absent) / `_u_GetPhoneSource()` (0 BRIDGE, 1 SET, 2 FIXED) / `_u_GetPhoneUser()`, `_u_IsLocalPhone()` / `_u_IsPhonePlayer(player)`, `_u_RequestWhitelistIngress(name, add)`, `_u_IsIngressCandidate(name)`, `_u_StaticIngressCount()` / `_u_StaticIngressAt(i)` (the inspector names, this object's or the managers'), `_u_RuntimeIngressCount()` / `_u_RuntimeIngressAt(i)`. `_u_RegisterListener(this)` delivers `_u_SecurityChanged` whenever the ingress or the phone may have moved. The requests return `false` when the local player may not.
 
 **Lists and names (2.3).** The inspector lists are the pre-whitelist. The instance owner adds names on top in-world (`_u_RequestWhitelistIngress`, 8 at most, not kept between instances), including names of players who have not joined yet, so a bot that arrives later is picked by AUTO or allowed under the lock. The lock `ingressFromWhitelistOnly` is the only thing that makes the lists exclusive. The package ships no names: the manager's `whitelistedUsers` default is empty (a shipped name could bridge into every world that kept the default).
+
+### 5. MIDI ingress (optional, 2.5)
+
+Faster than the keyboard channel (one frame of up to 147 bytes per rendered frame: about 2.7 KB/s at 20 fps, 13-17 KB/s unlocked, against about 600 B/s of the keyboard budget). Nothing to do in a world that uses the Manager prefab: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager.
+
+On the bridge machine:
+
+1. A virtual MIDI port, e.g. a loopMIDI port named `UdonMQTT`, with loopMIDI's **feedback detection off** (it mutes the port under this traffic).
+2. VRChat started with `--midi=UdonMQTT`.
+3. UdonMQTT-Bridge 1.4 or newer with `IngressMode` `midi` and `MidiDeviceName` `UdonMQTT`.
+
+| Field | Description |
+|---|---|
+| `mqttManager` | The manager that gets the lines. Empty = the manager this object sits under. |
+| `readyIntervalSeconds` | Seconds without traffic between `MRDY` lines (the helper's loss recovery). Default 1. |
+| `debugMode` | Logs every frame problem and every line. |
+
+Read-only counters for panels: `FramesOk`, `FramesBad`, `FramesDuplicate`, `LinesOk`, `LinesBad`, `BytesOk`, `LastLineBytes`, `LastSeq`.
 
 ---
 
@@ -170,6 +191,9 @@ All log lines start with `[UdonMQTT]`. The session key is a 16-character random 
 | `[UdonMQTT] <key> SUB <id> <topic_b64>` | Subscribe slot `id` to topic. |
 | `[UdonMQTT] <key> UNSUB <id>` | Unsubscribe slot `id`. |
 | `[UdonMQTT] <key> RESUB <id> <topic_b64>` | Move slot `id` to a new topic. |
+| `[UdonMQTT] MACK <seq>` | MIDI frame `seq` accepted (repeated for a duplicate). |
+| `[UdonMQTT] MNAK <seq>` | MIDI frame `seq` arrived incomplete or corrupt -- send it again. |
+| `[UdonMQTT] MRDY <seq>` | No MIDI traffic for a second; `seq` is the last accepted frame (-1 = none). |
 
 Topics and payloads are base64-encoded UTF-16 LE strings.
 
@@ -189,9 +213,27 @@ The manager validates the session key on all commands except `"k"`. Up to 255 si
 
 (Since 2.0 the keyboard channel carries TB2 records instead of JSON; the authoritative wire reference is `Documentation~/TB2-Wire-Protocol.html`.)
 
+### Inbound frames (helper -> Udon, via MIDI, 2.5)
+
+The MIDI channel carries the same TB2 lines as UTF-8 bytes (no base64). A line is one or more frames; one frame is in flight until the world acknowledges it.
+
+| Part | Message | Content |
+|---|---|---|
+| Header | Control Change | channel = `8 \| SOL<<2 \| EOL<<1 \| len>>7`, number = `seq` (0..127), value = `len & 127` (payload bytes in this frame, 0..255) |
+| Data | Note On / Note Off | 19 payload bits per event: number (bits 0..6), velocity (7..13), channel (14..17), Note Off = bit 18. Bytes packed LSB first, the last event zero padded; `ceil(len*8/19)` events. |
+| Trailer | Control Change | channel = `checksum>>14` (bit 3 clear), number = `checksum & 127`, value = `(checksum>>7) & 127` |
+
+`checksum` is Fletcher-16 over `seq`, `flags` (`SOL<<1 | EOL`), `len` and the payload bytes. `SOL` starts a line, `EOL` completes it and hands it to the parser. A frame with the last accepted `seq` is a duplicate: acknowledged, not delivered. VRChat's PortMidi adapter reads at most 128 events per rendered frame and overruns its buffer beyond that (after which VRChat's MIDI input stays dead until the client restarts), so a helper must keep at most 128 unread events: UdonMQTT-Bridge sends frames of at most 64 events (147 payload bytes), one at a time, and resends only on `MNAK` or on an `MRDY` that reports the frame missing at least 1.5 s after it was sent.
+
 ---
 
 ## Changes
+
+### 2.5.0
+
+- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app can send TB2 lines over a virtual MIDI port instead of typing them (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+ with `IngressMode` `midi`). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`; the keyboard channel stays open. See [MIDI ingress](#5-midi-ingress-optional-25).
+- `UdonMQTTManager._u_IngestContainer(string)`: feeds a decoded TB2 line from another ingress into the record parser (active ingress client only).
+- `_u_MQTTSubscribe` accepts the slot's own requester again. Consumers re-subscribe in `_u_HelperReconnected`; before, that call was refused for the still-held slot, so a world needed a rejoin after a helper restart.
 
 ### 2.4.2
 

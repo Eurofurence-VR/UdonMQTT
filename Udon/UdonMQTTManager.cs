@@ -418,6 +418,17 @@ public class UdonMQTTManager : UdonSharpBehaviour
     }
 
     // <summary>
+    // Feeds one decoded TB2 container from another ingress channel (UdonMQTTMidiIngress) into the record
+    // parser. Only the active ingress client accepts it; the underscore keeps it off the network.
+    // </summary>
+    public void _u_IngestContainer(string container)
+    {
+        if (!authorized || container == null || container.Length == 0) return;
+        _u_Initialize();
+        _u_DispatchLine(container);
+    }
+
+    // <summary>
     // Streaming base64 + UTF-8 decoder: base64 chars fold into a 6-bit accumulator, each
     // completed byte folds through UTF-8 sequence state, completed code points are written
     // to the preallocated char buffer. One pass, no intermediate strings, one allocation.
@@ -779,7 +790,9 @@ public class UdonMQTTManager : UdonSharpBehaviour
             {
                 if (connectionID >= 0 && connectionID < MAX_USABLE_CONNECTIONS)
                 {
-                    if (connectionRequesters[connectionID] == null)
+                    // the slot's own requester may subscribe again: that is how consumers recover in
+                    // _u_HelperReconnected after the bridge restarted and lost its subscriptions
+                    if (connectionRequesters[connectionID] == null || connectionRequesters[connectionID] == mqttObject)
                     {
                         connectionRequesters[connectionID] = mqttObject;
                         connectionIsMQTT[connectionID] = true;
