@@ -440,8 +440,8 @@ public static string FrameAck(char tag, int connectionId) =&gt;
     <tbody>
       <tr>
         <td>Manager presence<br><code>udonmqtt/manager/&lt;managerWorldId&gt;/&lt;md5(name)&gt;</code><br><span class="dim">world to broker, not retained</span></td>
-        <td><code class="rec">p&lt;state&gt;,&lt;unixSeconds&gt;,&lt;len&gt;:&lt;managerWorldId&gt;;</code><br><code class="rec">p1,1788012345,6:ef2026;</code></td>
-        <td>state 1 online, 0 offline; same record on both transitions. The player is identified only by the md5 hash in the topic.</td>
+        <td>JSON, not a TB2 record: <code>{"status":"online","managerWorldId":"ef2026","time":"HH:mm:ss"}</code></td>
+        <td><code>status</code> online when the session comes up (again after a helper restart), offline when the client stops being the bridge; <code>time</code> is the client's local time. The player is identified only by the md5 hash in the topic. The bridge forwards it and reads nothing from it.</td>
       </tr>
       <tr>
         <td>PlayerStats<br><code>udonmqtt/playerstats</code><br><span class="dim">world to broker, retained, every 10 s</span></td>
@@ -573,7 +573,7 @@ public static string FrameAck(char tag, int connectionId) =&gt;
 </section>
 
 <footer class="doc">
-  <p>Sources: <code>UdonMQTTManager.cs</code> (parser, limits, presence record), <code>UdonMQTTPlayerStats.cs</code>, <code>UdonMQTTFireworkButtonBox.cs</code>, <code>UdonMQTTProjectileSpawner.cs</code>, <code>UdonMQTTEditorDriver.cs</code>, bridge <code>IngressManager.cs</code>, <code>MidiIngress.cs</code> and <code>FramingGoldenVectorTests.cs</code>. Colours follow the grammar legend in section 1; solid chips are TB2 records, dashed chips are TS2 records.</p>
+  <p>Sources: <code>UdonMQTTManager.cs</code> (parser, limits, presence message), <code>UdonMQTTPlayerStats.cs</code>, <code>UdonMQTTFireworkButtonBox.cs</code>, <code>UdonMQTTProjectileSpawner.cs</code>, <code>UdonMQTTEditorDriver.cs</code>, bridge <code>IngressManager.cs</code>, <code>MidiIngress.cs</code> and <code>FramingGoldenVectorTests.cs</code>. Colours follow the grammar legend in section 1; solid chips are TB2 records, dashed chips are TS2 records.</p>
 </footer>
 
 </main>

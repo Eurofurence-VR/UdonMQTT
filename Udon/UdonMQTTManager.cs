@@ -47,16 +47,16 @@ public class UdonMQTTManager : UdonSharpBehaviour
     private char[] _logArgControls;
     private string[] _logArgControlStrings;
     private string[] _logArgControlEscapes;
-    private string managerTopic; // The topic this manager listens to for helper messages, derived from managerTopicPrefix and managerWorldId
+    private string managerTopic; // presence topic: <managerTopicPrefix>/<managerWorldId>/<md5(display name)>, published to only
 
     // Keepalive
     float secondsSinceLastPing = 0;
     bool awaitingPong;
     float secondsSinceAwaitingPong = 0;
 
-    [SerializeField, Tooltip("Which topic prefix should the manager use for status messages?")]
+    [SerializeField, Tooltip("First part of the presence topic <prefix>/<managerWorldId>/<md5(display name)>. Must lie under the bridge's BaseTopic.")]
     private string managerTopicPrefix = "udonmqtt/manager";
-    [SerializeField, Tooltip("Unique name for this helper deployment (e.g. 'eurofurence2026'). Must match the helper app config and not use special characters or spaces. Used as session discriminator in discovery messages.")]
+    [SerializeField, Tooltip("Name of this world or deployment (e.g. 'ef2026'): second part of the presence topic and the managerWorldId field of its payload, so presence consumers can tell worlds apart. Only the world uses it. No spaces or '/'.")]
     public string managerWorldId = "ef2026";
     private bool authorized = false; // Used to check if the user is authorized to use the MQTT manager
     private bool keyExchangeDone = false; // Used to check if the first key exchange has been done

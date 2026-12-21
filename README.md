@@ -1,90 +1,65 @@
 # UdonMQTT
 
-MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world -- commands leave via the Unity log file, messages arrive over MIDI -- with a full in-Editor driver for testing without leaving Unity.
+MQTT for VRChat worlds, written in UdonSharp. A helper app on the same PC as VRChat connects the world to a real MQTT broker: the world's commands leave through the VRChat log file, and messages come back in over a virtual MIDI port. An in-Editor driver connects Play Mode to the broker directly, so worlds can be tested without leaving Unity.
 
-**Requirements:** Unity 2022.3 or Unity 6 (tested with 6000.0.67f1), `com.vrchat.worlds` 3.8.1 or newer (tested with 3.11.0-beta.1), and UdonMQTT-Bridge as the helper app.
+**Requirements**
 
----
-
-## Architecture
-
-```
-VRChat World (Udon)  --log file-->  Helper App  <-MQTT->  Broker
-VRChat World (Udon)  <---MIDI----  Helper App   (VRChat started with --midi=<port>)
-```
-
-VRChat does not allow outbound network connections from Udon. UdonMQTT works around this using two separate channels:
-
-- **Egress (Udon -> Broker):** `UdonMQTTManager` writes structured commands to the Unity log (`Debug.Log`) using the `[UdonMQTT]` prefix. The helper app tails the Unity log file and executes the corresponding MQTT operations.
-- **Ingress (Broker -> Udon):** the helper app sends TB2 lines as framed Note On / Note Off / Control Change events over a virtual MIDI port. `UdonMQTTMidiIngress` reassembles them and hands each line to the manager's record parser. See [MIDI ingress](#5-midi-ingress-25).
-
-Nothing of UdonMQTT runs per frame: MIDI events arrive as callbacks, and a delayed event steps the ping/pong keepalive twice a second.
-
-The helper app must be running on the same machine as VRChat.
+- Unity 2022.3 or Unity 6 (tested with 6000.0.67f1)
+- `com.vrchat.worlds` 3.8.1 or newer (tested with 3.11.0-beta.1)
+- UdonMQTT-Bridge as the helper app, a virtual MIDI port such as [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html), and an MQTT broker
 
 ---
+
+## How it works
+
+```
+                 Debug.Log lines                      MQTT
+VRChat world  ---- log file ---->  UdonMQTT-Bridge  <------>  Broker
+  (Udon)      <-- MIDI frames ---    (same PC)
+```
+
+Udon cannot open network connections, so UdonMQTT uses two channels VRChat already offers:
+
+- **Egress (world -> broker):** `UdonMQTTManager` writes commands (`PUB`, `SUB`, ...) to the log with `Debug.Log`. The Bridge tails VRChat's log file and carries them out on MQTT.
+- **Ingress (broker -> world):** the Bridge sends subscription acks and MQTT messages as TB2 records in MIDI frames (Note On / Note Off / Control Change) to a virtual MIDI port. VRChat, started with `--midi=<port>`, hands them to `UdonMQTTMidiIngress`, which checks and reassembles them for the manager.
+- **Session:** the manager logs a `PING` about every 10 s, and the Bridge answers with a connection key that every command must carry. No answer within 15 s means the connection is lost; when the Bridge comes back or restarts, every subscriber gets `_u_HelperReconnected` and subscribes again.
+
+Nothing of UdonMQTT runs per frame: MIDI events arrive as callbacks, and a delayed event steps the keepalive twice a second. Only one client in an instance runs the Bridge: a whitelisted player's (see [Who runs the bridge](#4-who-runs-the-bridge)).
 
 ## Components
 
 | Component | Description |
 |---|---|
-| `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), parses the TB2 lines of the MIDI ingress, handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
-| `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client. Connects to a real broker during Play Mode, intercepts `[UdonMQTT]` log lines, and sends responses directly into `UdonMQTTManager` -- no helper app needed for testing. |
-| `UdonMQTT Manager.prefab` | Pre-configured prefab with `UdonMQTTManager` ready to drop into a scene. Since 2.5 its child `MIDI Ingress` carries the MIDI receiver. |
-| `UdonMQTTMidiIngress` (Udon, 2.5) | Receives TB2 lines over MIDI (with a VRC Midi Listener on the same object), checks every frame, acknowledges it in the log and feeds complete lines to `UdonMQTTManager._u_IngestContainer`. Only the active ingress client listens. |
-| `UdonMQTTSecurityManager` (Udon, 2.2) | Optional. Decides which ONE whitelisted player is the active ingress (bridge) and who may change that in-world: the instance owner, plus whitelisted masters when enabled. Validates every change on every client. See [Security manager](#4-security-manager-optional-22) and `Documentation~/SECURITY.md`. |
-| `UdonMQTT Security Manager.prefab` | The security manager, ready to drop in (`OTT Labs -> UdonMQTT -> Add Security Manager To Scene` adds and wires it). |
+| `UdonMQTT Manager.prefab` | The manager, ready to drop into a scene. Its child `MIDI Ingress` holds the MIDI receiver. |
+| `UdonMQTTManager` (Udon) | Writes commands to the log, parses the TB2 records of the ingress, runs the keepalive, and dispatches messages to the subscribing scripts. |
+| `UdonMQTTMidiIngress` (Udon) | Receives the MIDI frames (with a VRC Midi Listener on the same object), acknowledges each frame in the log and hands complete lines to the manager. Only the active ingress client listens. |
+| `UdonMQTT Security Manager.prefab` / `UdonMQTTSecurityManager` (Udon) | Optional. Picks the ONE client that runs the bridge and lets the instance owner (and, if enabled, whitelisted masters) change that in-world. See [Security manager](#5-security-manager-optional) and `Documentation~/SECURITY.md`. |
+| `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client for Play Mode. See [In-Editor testing](#in-editor-testing). |
+| `Examples/` | Two prefabs that show the consumer API: a button that publishes, a lamp bank that subscribes. See `Examples/README.md`. |
 
 ---
 
 ## Setup
 
-### 1. Place the prefab
+### 1. Place the manager
 
-Drop **UdonMQTT Manager.prefab** into your scene. Configure the inspector:
-
-| Field | Description |
-|---|---|
-| `managerTopicPrefix` | MQTT topic prefix for manager status messages. Online/offline presence is published to `<prefix>/<managerWorldId>/<md5(display name)>` with payload keys `status`, `managerWorldId`, `time` (the player is identified only by the md5 hash in the topic, never by plain name). Default: `udonmqtt/manager` |
-| `managerWorldId` | Unique identifier for this world/deployment (e.g. `ef2026`). Must match the helper app config. No spaces or special characters. |
-| `whitelistedUsers` | VRChat display names of players allowed to drive the MQTT connection. Without a security manager every one of them that is present is active at the same time; with one, exactly one of them is. Compared trimmed, "." and U+2024 equal. |
-| `securityManager` | Optional (2.2): the `UdonMQTTSecurityManager` in the scene. See step 4. |
-| `debugMode` | Enables verbose logging. |
-
-### 2. Run the helper app
-
-The helper app must be configured with the same `managerWorldId` and MQTT broker credentials, and must be running on the same machine as VRChat.
-
-
-### 3. Authorization
-
-Only players listed in `whitelistedUsers` will have an active `UdonMQTTManager`. Without a security manager the GameObject is disabled on join for all other players, and every whitelisted player present is a bridge at the same time. With a security manager (below) the object stays active for everyone and exactly one whitelisted client is the bridge; the role moves when that player leaves or a manager chooses another.
-
-### 4. Security manager (optional, 2.2)
-
-`OTT Labs -> UdonMQTT -> Add Security Manager To Scene` drops **UdonMQTT Security Manager.prefab** into the scene and sets `securityManager` on every `UdonMQTTManager` in it (or do both by hand). Inspector:
+Drop **UdonMQTT Manager.prefab** into the scene and set its inspector fields:
 
 | Field | Description |
 |---|---|
-| `ingressWhitelist` | Players whose client may be the ingress. Empty = the `whitelistedUsers` of the registered managers. |
-| `autoSelectIngress` | While no manager has chosen, the whitelisted player who has been in the instance longest is the ingress (one client at a time). Off = nobody until a manager chooses. |
-| `ingressFromWhitelistOnly` | **Off (default): a manager picks any present player in-world; the lists only seed the automatic choice.** On: the pick is locked to the whitelisted players too (the bridge is hard-wired in the editor). |
-| `phoneUser` | Optional (2.3). The display name of the client that is the VR Phone (the bot in the phone's station) when that is not the bridge. Empty = the phone is whoever bridges. A manager SETs another name in-world (any present or absent player; a listed one under the lock), AUTO returns to this. |
-| `persistOwnerSettings` | Off (default). On (2.4): the instance owner's in-world lists and picks (ingress list, master list, SET bridge, SET phone) are saved in their PlayerData (VRChat persistence) whenever they change, and applied again when that same player owns the next instance from its start. Nobody else applies a save; the kill switch is not saved. Needs `com.vrchat.worlds` 3.7.4 or newer. |
-| `allowWhitelistedMasters` | **Off (default): only the instance owner manages.** On: the instance master manages too, but only while their name is on the master whitelist. `isMaster` alone is never trusted. |
-| `masterWhitelist` | The masters trusted while the toggle is on. The instance owner can add more in-world (not kept between instances). |
+| `whitelistedUsers` | VRChat display names of the accounts that may run the bridge. Names are compared trimmed, with "." and U+2024 treated as equal. The package ships no names. |
+| `securityManager` | Optional: the `UdonMQTTSecurityManager` of the scene (step 5). |
+| `managerTopicPrefix` | First part of the [presence topic](#presence-topic). Default `udonmqtt/manager`. It must lie under the Bridge's `BaseTopic`, or the Bridge drops the presence messages. |
+| `managerWorldId` | Second part of the presence topic and the `managerWorldId` field of its payload: a name for this world or deployment (e.g. `ef2026`), so that presence consumers can tell worlds apart on one broker. Only the world uses it; the Bridge has no setting for it. No spaces or `/`. |
+| `debugMode` | Verbose logging. |
 
-Who may manage in-world: the **instance owner** always (VRChat sets `isInstanceOwner` only in Invite / Invite+ / Friends / Friends+ instances; in Public and Group instances nobody is the owner); a **whitelisted master** when the toggle is on. Managers can choose the ingress player, switch back to automatic, switch the ingress off (kill switch) and, the instance owner only, add or remove whitelisted masters. Every client validates every change itself against `NetworkCalling.CallingPlayer`; the synced copy of the state is a late-joiner snapshot that is applied only while a manager owns the object. Nothing in it can be changed over MQTT. The threat model and its sources are in `Documentation~/SECURITY.md`.
+### 2. Set up the Bridge
 
-Panels talk to it through its `_u_` API: `_u_CanLocalManage()`, `_u_LocalRole()` (0 player, 1 master, 2 trusted master, 3 instance owner), `_u_GetIngressName()` / `_u_GetIngressPlayerId()` / `_u_GetIngressSource()` (0 OFF, 1 NONE, 2 AUTO, 3 SET), `_u_GetEnabled()`, `_u_RequestSetIngress(name)`, `_u_RequestAutoIngress()`, `_u_RequestSetEnabled(bool)`, `_u_RequestWhitelistMaster(name, add)`, `_u_IsMasterWhitelisted(name)`, `_u_RuntimeMasterCount()` / `_u_RuntimeMasterAt(i)`, `_u_StaticMasterCount()` / `_u_StaticMasterAt(i)`, `_u_InstanceOwnerName()`, `_u_MasterName()`. Since 2.3: `_u_RequestSetPhone(name)` / `_u_RequestAutoPhone()`, `_u_GetPhoneName()` / `_u_GetPhonePlayerId()` (-1 while absent) / `_u_GetPhoneSource()` (0 BRIDGE, 1 SET, 2 FIXED) / `_u_GetPhoneUser()`, `_u_IsLocalPhone()` / `_u_IsPhonePlayer(player)`, `_u_RequestWhitelistIngress(name, add)`, `_u_IsIngressCandidate(name)`, `_u_StaticIngressCount()` / `_u_StaticIngressAt(i)` (the inspector names, this object's or the managers'), `_u_RuntimeIngressCount()` / `_u_RuntimeIngressAt(i)`. `_u_RegisterListener(this)` delivers `_u_SecurityChanged` whenever the ingress or the phone may have moved. The requests return `false` when the local player may not.
+Run UdonMQTT-Bridge on the PC where the bridge account plays VRChat, with the broker address and credentials in its Settings tab. Its `BaseTopic` (default `udonmqtt`) is the topic space the world may use: every topic the world subscribes or publishes to, and the presence topic, must start with it. The Bridge's README covers the rest of its settings.
 
-**Lists and names (2.3).** The inspector lists are the pre-whitelist. The instance owner adds names on top in-world (`_u_RequestWhitelistIngress`, 8 at most, not kept between instances), including names of players who have not joined yet, so a bot that arrives later is picked by AUTO or allowed under the lock. The lock `ingressFromWhitelistOnly` is the only thing that makes the lists exclusive. The package ships no names: the manager's `whitelistedUsers` default is empty (a shipped name could bridge into every world that kept the default).
+### 3. MIDI port and VRChat
 
-### 5. MIDI ingress (2.5)
-
-One frame of up to 147 bytes per rendered frame: about 2.7 KB/s at 20 fps, 13-17 KB/s unlocked. Nothing to do in a world that uses the Manager prefab: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager.
-
-UdonMQTT-Bridge sends to the MIDI port `UdonMQTT` by default (`MidiDeviceName`). On the bridge machine:
+The manager prefab needs nothing for MIDI: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager. On the bridge PC:
 
 1. Install [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html). On its **Setup** tab type `UdonMQTT` as the new port name (1) and click **+** (2); the port appears in the list (3).
 
@@ -94,136 +69,164 @@ UdonMQTT-Bridge sends to the MIDI port `UdonMQTT` by default (`MidiDeviceName`).
 
    ![loopMIDI Advanced tab: Feedback-Detection off](Documentation~/images/loopmidi-feedback-off.png)
 
-3. Start VRChat with `--midi=UdonMQTT` (VRChat opens the first MIDI input whose name contains that text).
-4. Start UdonMQTT-Bridge.
+3. Start VRChat with `--midi=UdonMQTT` (VRChat opens the first MIDI input whose name contains that text). The Bridge sends to `UdonMQTT` by default (`MidiDeviceName`) and warns in its log when VRChat was started without the argument.
 
-| Field | Description |
+Throughput follows the frame rate: one frame of up to 147 bytes per rendered frame, about 2.7 KB/s at 20 fps and 13-17 KB/s unlocked.
+
+| `UdonMQTTMidiIngress` field | Description |
 |---|---|
 | `mqttManager` | The manager that gets the lines. Empty = the manager this object sits under. |
 | `debugMode` | Logs every frame problem and every line. |
 
 Read-only counters for panels: `FramesOk`, `FramesBad`, `FramesDuplicate`, `LinesOk`, `LinesBad`, `BytesOk`, `LastLineBytes`, `LastSeq`.
 
+### 4. Who runs the bridge
 
----
+Only a whitelisted client sends commands and receives messages. Without a security manager, the manager's GameObject is disabled on join for everyone else, and every whitelisted player present is a bridge at the same time. With a security manager, the object stays active for everyone and exactly one whitelisted client is the bridge; the role moves when that player leaves or a manager chooses another.
 
-## In-Editor Testing
+### 5. Security manager (optional)
 
-The **Editor MQTT Driver** (`OTT Labs -> UdonMQTT -> Editor MQTT Settings...`) connects to a real MQTT broker during Unity Play Mode, eliminating the need for the helper app during development.
+`OTT Labs -> UdonMQTT -> Add Security Manager To Scene` drops **UdonMQTT Security Manager.prefab** into the scene and sets `securityManager` on every `UdonMQTTManager` in it (or do both by hand). Inspector:
 
-### Connection settings
-
-Configure host, port, TLS, and credentials in the settings window. Settings are saved to `EditorPrefs` and persist between sessions. Changes take effect on the next Play Mode entry.
-
-### Scenario testing tools
-
-| Tool | What it does |
+| Field | Description |
 |---|---|
-| **Connection Flap** | Repeatedly force-drops and reconnects to stress-test reconnect handling in your subscriber scripts. Configurable drop count and connected duration. |
-| **Message Blackhole** | Silently discards all incoming MQTT messages before they reach Udon, without disconnecting. Useful for testing stale-state handling. |
-| **Ping Timeout Simulation** | Suppresses the editor's PING response so Udon never receives the session key. Simulates an unresponsive helper app or bridge timeout. |
-| **Manual Container Inject** | Injects a TB2 container (records such as `m<id>,<len>:<payload>;`) directly into `UdonMQTTManager`, bypassing MQTT entirely. Quick-fill buttons for `msg`, `key`, `sub-ok`, `unsub-ok` and a 16-record batch, plus an inject to one subscription ID. |
-| **Test Publish** | Publishes a message to any topic from the editor. "Publish (no connection)" sends directly into Udon without going through the broker. |
-| **Active Subscriptions** | Live view of all topic filters and their connection IDs. |
+| `ingressWhitelist` | Players whose client may be the bridge. Empty = the `whitelistedUsers` of the registered managers. |
+| `autoSelectIngress` | While no manager has chosen, the whitelisted player who has been in the instance longest is the bridge. Off = nobody until a manager chooses. |
+| `ingressFromWhitelistOnly` | **Off (default): a manager picks any present player in-world; the lists only seed the automatic choice.** On: the pick is locked to the whitelisted players. |
+| `phoneUser` | Optional. The display name of the client that is the VR Phone (the bot in the phone's station) when that is not the bridge. Empty = the phone is whoever bridges. A manager SETs another name in-world, AUTO returns to this one. |
+| `persistOwnerSettings` | Off (default). On: the instance owner's in-world lists and picks (ingress list, master list, SET bridge, SET phone) are saved in their PlayerData whenever they change, and applied again when the same player owns the next instance from its start. Nobody else applies a save; the kill switch is not saved. Needs `com.vrchat.worlds` 3.7.4 or newer. |
+| `allowWhitelistedMasters` | **Off (default): only the instance owner manages.** On: the instance master manages too, but only while their name is on the master whitelist. `isMaster` alone is never trusted. |
+| `masterWhitelist` | The masters trusted while the toggle is on. The instance owner can add more in-world (not kept between instances). |
 
-The driver auto-reconnects with exponential backoff (2s-60s) on unexpected disconnection and resubscribes all active topics after reconnect.
+Who may manage in-world: the **instance owner** always (VRChat sets `isInstanceOwner` only in Invite / Invite+ / Friends / Friends+ instances; in Public and Group instances nobody is the owner), and a **whitelisted master** when the toggle is on. Managers can choose the bridge player, switch back to automatic, switch the bridge off (kill switch) and - the instance owner only - add or remove whitelisted masters. Every client validates every change itself against `NetworkCalling.CallingPlayer`; the synced state is a late-joiner snapshot, applied only while a manager owns the object. Nothing in it can be changed over MQTT. The threat model is in `Documentation~/SECURITY.md`.
+
+The inspector lists are a pre-whitelist. The instance owner adds names on top in-world (`_u_RequestWhitelistIngress`, 8 at most, not kept between instances), also names of players who have not joined yet, so a bot that arrives later is picked by AUTO or allowed under the lock.
+
+Panels use the security manager's `_u_` API:
+
+| Area | Methods |
+|---|---|
+| Local role | `_u_CanLocalManage()`, `_u_LocalRole()` (0 player, 1 master, 2 trusted master, 3 instance owner), `_u_InstanceOwnerName()`, `_u_MasterName()` |
+| Bridge | `_u_GetIngressName()`, `_u_GetIngressPlayerId()`, `_u_GetIngressSource()` (0 OFF, 1 NONE, 2 AUTO, 3 SET), `_u_GetEnabled()`, `_u_RequestSetIngress(name)`, `_u_RequestAutoIngress()`, `_u_RequestSetEnabled(bool)` |
+| Bridge list | `_u_RequestWhitelistIngress(name, add)`, `_u_IsIngressCandidate(name)`, `_u_StaticIngressCount()` / `_u_StaticIngressAt(i)`, `_u_RuntimeIngressCount()` / `_u_RuntimeIngressAt(i)` |
+| Masters | `_u_RequestWhitelistMaster(name, add)`, `_u_IsMasterWhitelisted(name)`, `_u_StaticMasterCount()` / `_u_StaticMasterAt(i)`, `_u_RuntimeMasterCount()` / `_u_RuntimeMasterAt(i)` |
+| Phone | `_u_RequestSetPhone(name)`, `_u_RequestAutoPhone()`, `_u_GetPhoneName()`, `_u_GetPhonePlayerId()` (-1 while absent), `_u_GetPhoneSource()` (0 BRIDGE, 1 SET, 2 FIXED), `_u_GetPhoneUser()`, `_u_IsLocalPhone()`, `_u_IsPhonePlayer(player)` |
+| Saved settings | `_u_Persists()` |
+| Notification | `_u_RegisterListener(this)` delivers `_u_SecurityChanged` whenever the bridge or the phone may have moved |
+
+The requests return `false` when the local player may not make them.
 
 ---
 
-## Using UdonMQTT in your own scripts
+## Using UdonMQTT in your scripts
 
-Call the following methods on `UdonMQTTManager` from any `UdonSharpBehaviour`. All methods are no-ops if the local player is not authorized or the connection is not yet established.
-
-### Subscribe
+Give your `UdonSharpBehaviour` a reference to the `UdonMQTTManager` and declare the field the manager writes each message into:
 
 ```csharp
-bool ok = mqttManager._u_MQTTSubscribe(connectionID, topic, this);
+[NonSerialized, HideInInspector] public string mqttData = "";
 ```
 
-- `connectionID` -- an integer slot (0-254). Each subscription occupies one slot.
-- `topic` -- MQTT topic string (broker-side wildcards `+` and `#` are supported).
-- Returns `true` if the subscribe command was sent.
+### Calls
 
-Your script receives the following events from `UdonMQTTManager`:
+```csharp
+bool ok = mqttManager._u_MQTTSubscribe(connectionID, topic, this);   // slot 0..254, wildcards + and # allowed
+bool ok = mqttManager._u_MQTTResubscribe(connectionID, newTopic);     // move a held slot to another topic
+bool ok = mqttManager._u_MQTTUnsubscribe(connectionID, topic);
+bool ok = mqttManager._u_MQTTPublish(topic, data, retain);            // retain: the broker keeps the last message
+```
+
+- Every call returns `false` and does nothing while this client is not the bridge or the session is not up yet. Nothing is queued: try again later, as the lamp bank example's subscribe loop does.
+- A subscription holds a **slot** (`connectionID`, 0..254). A slot belongs to the script that subscribed it; only that script can subscribe it again. Pick a fixed slot per script and keep slots unique within the world. Publishing needs no slot.
+- `true` means the command was written to the log, not that the broker has it. A subscription is confirmed by `_u_MQTTSubscribedTopic`.
+- Topics must start with the Bridge's `BaseTopic` and must not lie under `<BaseTopic>/bridge`. The Bridge answers a refused subscription with an unsubscribe (`_u_MQTTUnsubscribedTopic`) and drops a refused publish.
+- Messages to the world can carry up to 4096 UTF-16 units (the Bridge's `MaxMessageSizeBytes`, at most 4096 bytes); larger ones are dropped by the Bridge.
+
+### Events
 
 | Event | When |
 |---|---|
-| `_u_MQTTSubscribedTopic` | Broker confirmed subscription. |
-| `_u_MQTTDataReceived` | A message arrived. Read `mqttData` (string) from the program variable. |
-| `_u_MQTTUnsubscribedTopic` | Broker confirmed unsubscription. Also sent (2.2) to every subscriber when this client stops being the ingress: the slot is void, subscribe again once `IsAuthorized` is true again. |
-| `_u_MQTTResubscribedTopic` | Resubscription confirmed after `_u_MQTTResubscribe`. |
-| `_u_HelperReconnected` | Helper app reconnected after a lost connection, or a restarted helper took over (2.5.1). Its subscriptions are gone: re-issue them here. |
+| `_u_MQTTSubscribedTopic` | The subscription is confirmed. |
+| `_u_MQTTDataReceived` | A message arrived on the slot; read it from `mqttData`. |
+| `_u_MQTTUnsubscribedTopic` | The slot is gone: unsubscribed, refused by the Bridge, or this client stopped being the bridge. Subscribe again once `IsAuthorized` is true again. |
+| `_u_MQTTResubscribedTopic` | A resubscription is confirmed. |
+| `_u_HelperReconnected` | The Bridge came back after a lost connection or was restarted. Its subscriptions are gone: subscribe again here. |
 
-### Authorization at runtime (2.2)
+### Bridge client and relayed data
 
-- `mqttManager.IsAuthorized` -- true while this client is the active ingress. With a security manager it can change at any time, so poll it (or register with the security manager for `_u_SecurityChanged`) instead of checking once in `Start`. `mqttManager.HasSecurityManager` tells which mode the world runs in.
-- `mqttManager._u_IsIngressPlayer(player)` -- for scripts that relay received MQTT data to the other players with a network event: in the `[NetworkCallable]` receiver, drop the event unless `_u_IsIngressPlayer(NetworkCalling.CallingPlayer)` is true. Any client can send any network event; this check is what makes relayed MQTT data trustworthy. Apply the data locally on the sending client and relay to `Others` (the lamp bank example shows the pattern). Without a security manager every whitelisted player passes the check.
+- `mqttManager.IsAuthorized` is true while this client is the bridge. With a security manager it can change at any time: poll it, or register with the security manager for `_u_SecurityChanged`. `mqttManager.HasSecurityManager` tells which mode the world runs in.
+- Only the bridge client receives MQTT messages. To share them, apply the data locally and relay it to `Others` with a network event; in the `[NetworkCallable]` receiver drop the event unless `mqttManager._u_IsIngressPlayer(NetworkCalling.CallingPlayer)` is true. Any client can send any network event; this check is what makes relayed MQTT data trustworthy. The lamp bank example shows the pattern. Without a security manager every whitelisted player passes the check.
 - Keep every local-only public method `_`-prefixed, so a legacy `SendCustomNetworkEvent` from another client cannot invoke it.
 
-### Resubscribe (change topic on an existing slot)
+### Presence topic
 
-```csharp
-bool ok = mqttManager._u_MQTTResubscribe(connectionID, newTopic);
+While a client is the bridge, its manager publishes its state (not retained) to
+
+```
+<managerTopicPrefix>/<managerWorldId>/<md5 of the display name>      e.g. udonmqtt/manager/ef2026/3f2a...
 ```
 
-### Publish
+with the payload `{"status":"online","managerWorldId":"ef2026","time":"HH:mm:ss"}` (`time` is the client's local time). `online` is sent when the session comes up and again after a Bridge restart, `offline` when the client stops being the bridge. The player is identified only by the hash. The Bridge forwards these messages like any other publish and reads nothing from them; they are for dashboards and other consumers on the broker. The Bridge's own state is on its retained `<BaseTopic>/bridge/state` topic.
 
-```csharp
-bool ok = mqttManager._u_MQTTPublish(topic, data, retain);
-```
+---
 
-- `retain` -- if `true`, the broker stores the message and delivers it to future subscribers.
-- Returns `true` if the command was sent (does not confirm broker receipt).
+## In-Editor testing
 
-### Unsubscribe
+The **Editor MQTT Driver** (`OTT Labs -> UdonMQTT -> Editor MQTT Settings…`) connects to a real MQTT broker during Play Mode and stands in for the Bridge: it reads the manager's log lines, talks to the broker, and injects the answers straight into `UdonMQTTManager`.
 
-```csharp
-bool ok = mqttManager._u_MQTTUnsubscribe(connectionID, topic);
-```
+Host, port, TLS and credentials are set in the settings window, saved to `EditorPrefs`, and used from the next Play Mode entry. The driver reconnects with exponential backoff (2-60 s) and subscribes all active topics again after a reconnect.
+
+| Tool | What it does |
+|---|---|
+| **Connection Flap** | Drops and restores the connection repeatedly (drop count and connected time configurable) to test the reconnect handling of your scripts. |
+| **Message Blackhole** | Discards all incoming MQTT messages before they reach Udon, without disconnecting, to test stale-state handling. |
+| **Ping Timeout Simulation** | Leaves the manager's `PING` unanswered, as an unresponsive Bridge would. |
+| **Manual Container Inject** | Injects TB2 records (such as `m<id>,<len>:<payload>;`) straight into `UdonMQTTManager`, bypassing MQTT. Quick-fill buttons for `msg`, `key`, `sub-ok`, `unsub-ok` and a 16-record batch, plus an inject to one subscription ID. |
+| **Test Publish** | Publishes to any topic from the editor; "Publish (no connection)" sends directly into Udon without the broker. |
+| **Active Subscriptions** | Live view of all topic filters and their slots. |
 
 ---
 
 ## Protocol reference
 
-This section is for helper app authors.
+For authors of a helper app. UdonMQTT-Bridge implements all of it.
 
-### Outbound commands (Udon -> helper, via Unity log)
+### Commands (world -> helper, in the log)
 
-All log lines start with `[UdonMQTT]`. `<key>` is the connection key from the helper's last `k` record. UdonMQTT-Bridge 1.5+ sends `<session>-<key>`: the session part stays the same across key rotations and changes when the helper restarts. On a new session part the manager logs `ONLINE`, republishes its status and calls `_u_HelperReconnected` on every connection, so the consumers subscribe again with the new helper (2.5.1).
+Every command line starts with `[UdonMQTT]`. `<key>` is the connection key from the helper's last `k` record. UdonMQTT-Bridge sends keys as `<session>-<key>`: the session part stays the same across key rotations and changes when the helper restarts. On a new session part the manager logs `ONLINE`, publishes its presence and calls `_u_HelperReconnected` on every subscriber.
 
 | Log line | Meaning |
 |---|---|
-| `[UdonMQTT] PING` | Heartbeat -- respond with the session key. |
-| `[UdonMQTT] RESET` | Session started or ended -- reset all state. |
-| `[UdonMQTT] ONLINE` | Authorized player came online. |
-| `[UdonMQTT] <key> PUB <topic> <data>` | Publish (no retain). |
-| `[UdonMQTT] <key> PUBR <topic> <data>` | Publish with retain. |
-| `[UdonMQTT] <key> SUB <id> <topic>` | Subscribe slot `id` to topic. |
+| `[UdonMQTT] PING` | Heartbeat, about every 10 s: answer with a `k` record. |
+| `[UdonMQTT] RESET` | A session started or ended: reset all state. |
+| `[UdonMQTT] ONLINE` | The bridge client came online. |
+| `[UdonMQTT] <key> PUB <topic> <data>` | Publish. |
+| `[UdonMQTT] <key> PUBR <topic> <data>` | Publish, retained. |
+| `[UdonMQTT] <key> SUB <id> <topic>` | Subscribe slot `id` to the topic. |
 | `[UdonMQTT] <key> UNSUB <id>` | Unsubscribe slot `id`. |
 | `[UdonMQTT] <key> RESUB <id> <topic>` | Move slot `id` to a new topic. |
 | `[UdonMQTT] MACK <seq>` | MIDI frame `seq` accepted (repeated for a duplicate). |
-| `[UdonMQTT] MNAK <seq>` | MIDI frame `seq` arrived incomplete or corrupt -- send it again. |
+| `[UdonMQTT] MNAK <seq>` | MIDI frame `seq` arrived incomplete or corrupt: send it again. |
 | `[UdonMQTT] MRDY <seq> <id>` | Answer to MIDI query `id`: `seq` is the last accepted frame (-1 = none). |
 
-Topics and payloads are written as text, one log byte per byte of plain text. Escapes keep every argument free of spaces, control characters and anything a reader could take for a line break (Unicode's mandatory breaks LF, VT, FF, CR, NEL, LS and PS), so one log line is always one command: `\\` backslash, `\s` space, `\n` `\r` `\t`, `\xHH` the other C0 controls, DEL and the C1 controls, `\u2028` `\u2029` the line and paragraph separators, `\e` an empty argument. Printable characters, Unicode included, stay as they are (VRChat writes its log as UTF-8). Example: `[UdonMQTT] k7q2-ab12cd34 PUB udonmqtt/lamp/state on\s(dimmed)`.
+Topics and payloads are written as text, one log byte per byte of plain text. Escapes keep every argument free of spaces, control characters and anything a reader could take for a line break (Unicode's mandatory breaks LF, VT, FF, CR, NEL, LS and PS), so one log line is always one command: `\\` backslash, `\s` space, `\n` `\r` `\t`, `\xHH` the other C0 controls, DEL and the C1 controls, ` ` ` ` the line and paragraph separators, `\e` an empty argument. Printable characters, Unicode included, stay as they are (VRChat writes its log as UTF-8). Example: `[UdonMQTT] k7q2-ab12cd34 PUB udonmqtt/lamp/state on\s(dimmed)`.
 
-An idle world writes one `PING` about every 10 s, plus one `MACK` per pong when the helper answers over MIDI: about 0.7 KB of log a minute.
+An idle world writes one `PING` about every 10 s plus one `MACK` per answer: about 0.7 KB of log a minute.
 
-### Inbound records (helper -> Udon)
+### Records (helper -> world)
 
 Each line is a TB2 container: records back to back, for example `m88,11:hello world;m3,2:up;s7;`.
 
 | Record | Meaning |
 |---|---|
-| `k<len>:<key>;` | Connection key / PING response. Triggers online state; always sent on its own line. |
+| `k<len>:<key>;` | Connection key / answer to `PING`. Starts the session; always sent on its own line. |
 | `s<id>;` | Subscribe on slot `id` confirmed. |
 | `r<id>;` | Resubscribe on slot `id` confirmed. |
-| `u<id>;` | Unsubscribe on slot `id` confirmed. |
+| `u<id>;` | Slot `id` unsubscribed (also the answer to a refused subscription). |
 | `m<id>,<len>:<payload>;` | Message for the topic subscribed on slot `id`. `len` counts UTF-16 units (0..4096); the length, not a separator, delimits the payload. |
 
-Slots are 0..254; a line carries at most 64 records. The authoritative wire reference is `Documentation~/TB2-Wire-Protocol.html`.
+Slots are 0..254; a line carries at most 64 records. The full wire reference is `Documentation~/TB2-Wire-Protocol.html`.
 
-### Inbound frames (helper -> Udon, via MIDI, 2.5)
+### MIDI frames (helper -> world)
 
 The TB2 lines travel as UTF-8 bytes. A line is one or more frames; one frame is in flight until the world acknowledges it.
 
@@ -234,7 +237,9 @@ The TB2 lines travel as UTF-8 bytes. A line is one or more frames; one frame is 
 | Trailer | Control Change | channel = `checksum>>14` (bit 3 clear), number = `checksum & 127`, value = `(checksum>>7) & 127` |
 | Query | Control Change | channel bit 3 clear outside a frame, value = query id (0..127): the world answers `MRDY <last accepted seq> <id>` |
 
-`checksum` is Fletcher-16 over `seq`, `flags` (`SOL<<1 | EOL`), `len` and the payload bytes. `SOL` starts a line, `EOL` completes it and hands it to the parser. A frame with the last accepted `seq` is a duplicate: acknowledged, not delivered. VRChat's PortMidi adapter reads at most 128 events per rendered frame and overruns its buffer beyond that (the events of that read are lost and VRChat's MIDI input can stay dead until the client restarts), so a helper must keep at most 128 unread events: UdonMQTT-Bridge sends frames of at most 64 events (147 payload bytes), one at a time. It resends on `MNAK`, and asks with a query when a frame stays unanswered; the answer carries the query's id, so an answer to an older query never counts for a later frame. MIDI keeps the order of events, so the query reaches the world after every frame sent before it, also when a frame time hike delayed them: a frame its `MRDY` reports missing is lost and is sent again. The world writes nothing to its log while no frame is under way.
+`checksum` is Fletcher-16 over `seq`, `flags` (`SOL<<1 | EOL`), `len` and the payload bytes. `SOL` starts a line, `EOL` completes it and hands it to the parser. A frame with the last accepted `seq` is a duplicate: acknowledged, not delivered.
+
+VRChat's PortMidi adapter reads at most 128 events per rendered frame and overruns its buffer beyond that (the events of that read are lost, and VRChat's MIDI input can stay dead until the client restarts), so a helper must keep at most 128 unread events: UdonMQTT-Bridge sends frames of at most 64 events (147 payload bytes), one at a time. It resends on `MNAK`, and sends a query when a frame stays unanswered; the answer carries the query's id, so an answer to an older query never counts for a later frame. MIDI keeps the order of events, so the query reaches the world after every frame sent before it, also when a frame time hike delayed them: a frame its `MRDY` reports missing is lost and is sent again. The world writes nothing to its log while no frame is under way.
 
 ---
 
@@ -268,7 +273,7 @@ Less log per message, for a client that is not slowed down by its own log. Needs
 
 ### 2.5.0
 
-- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app sends TB2 lines over a virtual MIDI port (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`. See [MIDI ingress](#5-midi-ingress-25).
+- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app sends TB2 lines over a virtual MIDI port (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`. See [MIDI port and VRChat](#3-midi-port-and-vrchat).
 - `UdonMQTTManager._u_IngestContainer(string)`: feeds a decoded TB2 line from another ingress into the record parser (active ingress client only).
 - `_u_MQTTSubscribe` accepts the slot's own requester again. Consumers re-subscribe in `_u_HelperReconnected`; before, that call was refused for the still-held slot, so a world needed a rejoin after a helper restart.
 
