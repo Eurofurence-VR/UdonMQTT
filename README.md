@@ -1,12 +1,12 @@
 # UdonMQTT
 
-MQTT for VRChat worlds, written in UdonSharp. A helper app on the same PC as VRChat connects the world to a real MQTT broker: the world's commands leave through the VRChat log file, and messages come back in over a virtual MIDI port. An in-Editor driver connects Play Mode to the broker directly, so worlds can be tested without leaving Unity.
+MQTT for VRChat worlds, written in UdonSharp. A helper app on the same PC as VRChat, [UdonMQTT-Bridge](https://github.com/Eurofurence-VR/UdonMQTT-Bridge), connects the world to a real MQTT broker: the world's commands leave through the VRChat log file, and messages come back in over a virtual MIDI port. An in-Editor driver connects Play Mode to the broker directly, so worlds can be tested without leaving Unity.
 
 **Requirements**
 
 - Unity 2022.3 or Unity 6 (tested with 6000.0.67f1)
 - `com.vrchat.worlds` 3.8.1 or newer (tested with 3.11.0-beta.1)
-- UdonMQTT-Bridge as the helper app, a virtual MIDI port such as [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html), and an MQTT broker
+- [UdonMQTT-Bridge](https://github.com/Eurofurence-VR/UdonMQTT-Bridge) on the PC of the bridge account, with an MQTT broker
 
 ---
 
@@ -55,21 +55,11 @@ Drop **UdonMQTT Manager.prefab** into the scene and set its inspector fields:
 
 ### 2. Set up the Bridge
 
-Run UdonMQTT-Bridge on the PC where the bridge account plays VRChat, with the broker address and credentials in its Settings tab. Its `BaseTopic` (default `udonmqtt`) is the topic space the world may use: every topic the world subscribes or publishes to, and the presence topic, must start with it. The Bridge's README covers the rest of its settings.
+Install and configure [UdonMQTT-Bridge](https://github.com/Eurofurence-VR/UdonMQTT-Bridge) on the PC where the bridge account plays VRChat; its README covers the broker settings, the virtual MIDI port and starting VRChat with `--midi=<port>`. For the world, one of its settings matters: `BaseTopic` (default `udonmqtt`) is the topic space the world may use. Every topic the world subscribes or publishes to, and the presence topic, must start with it.
 
-### 3. MIDI port and VRChat
+### 3. MIDI ingress in the world
 
-The manager prefab needs nothing for MIDI: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager. On the bridge PC:
-
-1. Install [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html). On its **Setup** tab type `UdonMQTT` as the new port name (1) and click **+** (2); the port appears in the list (3).
-
-   ![loopMIDI Setup tab: the UdonMQTT port](Documentation~/images/loopmidi-port.png)
-
-2. On the **Advanced** tab untick **Feedback-Detection**. Under the bridge's traffic it mutes the port, and every frame is lost until the port is unmuted.
-
-   ![loopMIDI Advanced tab: Feedback-Detection off](Documentation~/images/loopmidi-feedback-off.png)
-
-3. Start VRChat with `--midi=UdonMQTT` (VRChat opens the first MIDI input whose name contains that text). The Bridge sends to `UdonMQTT` by default (`MidiDeviceName`) and warns in its log when VRChat was started without the argument.
+The manager prefab needs nothing for MIDI: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager. The client that runs the bridge must start VRChat with `--midi=<port>`; see the Bridge README.
 
 Throughput follows the frame rate: one frame of up to 147 bytes per rendered frame, about 2.7 KB/s at 20 fps and 13-17 KB/s unlocked.
 
@@ -188,7 +178,7 @@ Host, port, TLS and credentials are set in the settings window, saved to `Editor
 
 ## Protocol reference
 
-For authors of a helper app. UdonMQTT-Bridge implements all of it.
+For authors of a helper app. [UdonMQTT-Bridge](https://github.com/Eurofurence-VR/UdonMQTT-Bridge) implements all of it.
 
 ### Commands (world -> helper, in the log)
 
@@ -273,7 +263,7 @@ Less log per message, for a client that is not slowed down by its own log. Needs
 
 ### 2.5.0
 
-- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app sends TB2 lines over a virtual MIDI port (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`. See [MIDI port and VRChat](#3-midi-port-and-vrchat).
+- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app sends TB2 lines over a virtual MIDI port (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`. See [MIDI ingress in the world](#3-midi-ingress-in-the-world).
 - `UdonMQTTManager._u_IngestContainer(string)`: feeds a decoded TB2 line from another ingress into the record parser (active ingress client only).
 - `_u_MQTTSubscribe` accepts the slot's own requester again. Consumers re-subscribe in `_u_HelperReconnected`; before, that call was refused for the still-held slot, so a world needed a rejoin after a helper restart.
 
