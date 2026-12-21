@@ -97,7 +97,6 @@ UdonMQTT-Bridge 1.5 sends over MIDI by default (`IngressMode` `midi`, `MidiDevic
 | Field | Description |
 |---|---|
 | `mqttManager` | The manager that gets the lines. Empty = the manager this object sits under. |
-| `readyIntervalSeconds` | Seconds without traffic between `MRDY` lines (the helper's loss recovery). Default 1. |
 | `debugMode` | Logs every frame problem and every line. |
 
 Read-only counters for panels: `FramesOk`, `FramesBad`, `FramesDuplicate`, `LinesOk`, `LinesBad`, `BytesOk`, `LastLineBytes`, `LastSeq`.
@@ -193,16 +192,16 @@ All log lines start with `[UdonMQTT]`. `<key>` is the connection key from the he
 | `[UdonMQTT] PING` | Heartbeat -- respond with the session key. |
 | `[UdonMQTT] RESET` | Session started or ended -- reset all state. |
 | `[UdonMQTT] ONLINE` | Authorized player came online. |
-| `[UdonMQTT] <key> PUB <topic_b64> <data_b64>` | Publish (no retain). |
-| `[UdonMQTT] <key> PUBR <topic_b64> <data_b64>` | Publish with retain. |
-| `[UdonMQTT] <key> SUB <id> <topic_b64>` | Subscribe slot `id` to topic. |
+| `[UdonMQTT] <key> PUB <topic> <data>` | Publish (no retain). |
+| `[UdonMQTT] <key> PUBR <topic> <data>` | Publish with retain. |
+| `[UdonMQTT] <key> SUB <id> <topic>` | Subscribe slot `id` to topic. |
 | `[UdonMQTT] <key> UNSUB <id>` | Unsubscribe slot `id`. |
-| `[UdonMQTT] <key> RESUB <id> <topic_b64>` | Move slot `id` to a new topic. |
+| `[UdonMQTT] <key> RESUB <id> <topic>` | Move slot `id` to a new topic. |
 | `[UdonMQTT] MACK <seq>` | MIDI frame `seq` accepted (repeated for a duplicate). |
 | `[UdonMQTT] MNAK <seq>` | MIDI frame `seq` arrived incomplete or corrupt -- send it again. |
-| `[UdonMQTT] MRDY <seq>` | No MIDI traffic for a second (checked again a few rendered frames later and after any frame time hike); `seq` is the last accepted frame (-1 = none). |
+| `[UdonMQTT] MRDY <seq> <id>` | Answer to MIDI query `id`: `seq` is the last accepted frame (-1 = none). |
 
-Topics and payloads are base64-encoded UTF-16 LE strings.
+Topics and payloads are written as text, one log byte per byte of plain text. Escapes keep every argument free of spaces, control characters and anything a reader could take for a line break (Unicode's mandatory breaks LF, VT, FF, CR, NEL, LS and PS), so one log line is always one command: `\\` backslash, `\s` space, `\n` `\r` `\t`, `\xHH` the other C0 controls, DEL and the C1 controls, `\u2028` `\u2029` the line and paragraph separators, `\e` an empty argument. Printable characters, Unicode included, stay as they are (VRChat writes its log as UTF-8). Example: `[UdonMQTT] k7q2-ab12cd34 PUB udonmqtt/lamp/state on\s(dimmed)`.
 
 ### Inbound messages (helper -> Udon, via keyboard stream)
 
@@ -229,12 +228,20 @@ The MIDI channel carries the same TB2 lines as UTF-8 bytes (no base64). A line i
 | Header | Control Change | channel = `8 \| SOL<<2 \| EOL<<1 \| len>>7`, number = `seq` (0..127), value = `len & 127` (payload bytes in this frame, 0..255) |
 | Data | Note On / Note Off | 19 payload bits per event: number (bits 0..6), velocity (7..13), channel (14..17), Note Off = bit 18. Bytes packed LSB first, the last event zero padded; `ceil(len*8/19)` events. |
 | Trailer | Control Change | channel = `checksum>>14` (bit 3 clear), number = `checksum & 127`, value = `(checksum>>7) & 127` |
+| Query | Control Change | channel bit 3 clear outside a frame, value = query id (0..127): the world answers `MRDY <last accepted seq> <id>` |
 
-`checksum` is Fletcher-16 over `seq`, `flags` (`SOL<<1 | EOL`), `len` and the payload bytes. `SOL` starts a line, `EOL` completes it and hands it to the parser. A frame with the last accepted `seq` is a duplicate: acknowledged, not delivered. VRChat's PortMidi adapter reads at most 128 events per rendered frame and overruns its buffer beyond that (the events of that read are lost and VRChat's MIDI input can stay dead until the client restarts), so a helper must keep at most 128 unread events: UdonMQTT-Bridge sends frames of at most 64 events (147 payload bytes), one at a time, and resends only on `MNAK` or when two `MRDY` lines report the frame missing (after a frame time hike the first `MRDY` can come before VRChat hands over the waiting events, with the frame's `MACK` right after it).
+`checksum` is Fletcher-16 over `seq`, `flags` (`SOL<<1 | EOL`), `len` and the payload bytes. `SOL` starts a line, `EOL` completes it and hands it to the parser. A frame with the last accepted `seq` is a duplicate: acknowledged, not delivered. VRChat's PortMidi adapter reads at most 128 events per rendered frame and overruns its buffer beyond that (the events of that read are lost and VRChat's MIDI input can stay dead until the client restarts), so a helper must keep at most 128 unread events: UdonMQTT-Bridge sends frames of at most 64 events (147 payload bytes), one at a time. It resends on `MNAK`, and asks with a query when a frame stays unanswered; the answer carries the query's id, so an answer to an older query never counts for a later frame. MIDI keeps the order of events, so the query reaches the world after every frame sent before it, also when a frame time hike delayed them: a frame its `MRDY` reports missing is lost and is sent again. The world writes nothing to its log while no frame is under way.
 
 ---
 
 ## Changes
+
+### 2.6.0
+
+Less log per message, for a client that is not slowed down by its own log. Needs UdonMQTT-Bridge 1.6.
+
+- Topics and payloads of `PUB`, `PUBR`, `SUB` and `RESUB` are written as escaped text instead of base64 of UTF-16: about 1 log byte per byte of plain text instead of 2.7, and native `String.Replace` instead of a loop over the characters. Nothing in a line can be taken for a line break.
+- MIDI: `MRDY` is only the answer to a query from the helper. An idle world wrote one `MRDY` per second before (3,600 lines an hour); now it writes nothing while no frame is under way. `UdonMQTTMidiIngress.readyIntervalSeconds` is gone.
 
 ### 2.5.1
 

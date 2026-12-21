@@ -50,6 +50,9 @@ public class UdonMQTTManager : UdonSharpBehaviour
     public bool Online { get { return online; } }
     private bool _lastOnline = false;
     private bool connectionLost = false;
+    private char[] _logArgControls;
+    private string[] _logArgControlStrings;
+    private string[] _logArgControlEscapes;
     private string managerTopic; // The topic this manager listens to for helper messages, derived from managerTopicPrefix and managerWorldId
 
     // Update loop
@@ -760,8 +763,8 @@ public class UdonMQTTManager : UdonSharpBehaviour
     // <summary>
     // Publish data to a topic.
     // Retain is a boolean that determines if the data should be retained by the broker.
-    // Example log: [UdonMQTT] 123456789 PUBR dGVzdC90b3BpYw== dGVzdC9kYXRh
-    // Example log: [UdonMQTT] 123456789 PUB dGVzdC90b3BpYw== dGVzdC9kYXRh
+    // Example log: [UdonMQTT] k7q2-ab12cd34 PUBR test/topic {"state":"on"}
+    // Example log: [UdonMQTT] k7q2-ab12cd34 PUB test/topic hello\sworld
     // </summary>
     public bool _u_MQTTPublish(string topic, string data, bool retain)
     {
@@ -771,9 +774,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
             if (online && keyExchangeDone)
             {
                 string pubType = retain ? " PUBR" : " PUB";
-                byte[] utf16TopicBytes = _u_EncodingUnicodeGetBytes(topic);
-                byte[] utf16DataBytes = _u_EncodingUnicodeGetBytes(data);
-                Debug.Log(DATA_PREFIX + " " + connectionKey + pubType + " " + Convert.ToBase64String(utf16TopicBytes) + " " + Convert.ToBase64String(utf16DataBytes));
+                Debug.Log(DATA_PREFIX + " " + connectionKey + pubType + " " + _u_LogArg(topic) + " " + _u_LogArg(data));
                 result = true;
             }
         }
@@ -781,7 +782,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     }
     // <summary>
     // Resubscribe connectionID to a different topic.
-    // Example log: [UdonMQTT] 123456789 RESUB 0 dGVzdC90b3BpYw==
+    // Example log: [UdonMQTT] k7q2-ab12cd34 RESUB 0 test/topic
     // </summary>
     public bool _u_MQTTResubscribe(int connectionID, string topic)
     {
@@ -792,8 +793,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
             {
                 if (connectionID >= 0 && connectionID < MAX_USABLE_CONNECTIONS && connectionIsMQTT[connectionID])
                 {
-                    byte[] utf16Bytes = _u_EncodingUnicodeGetBytes(topic);
-                    Debug.Log(DATA_PREFIX + " " + connectionKey + " RESUB" + " " + connectionID + " " + Convert.ToBase64String(utf16Bytes));
+                    Debug.Log(DATA_PREFIX + " " + connectionKey + " RESUB" + " " + connectionID + " " + _u_LogArg(topic));
                     result = true;
                 }
                 else Debug.LogError(LOG_PREFIX + " Resubscribe error, connectionID: Argument out of range");
@@ -804,7 +804,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     // <summary>
     // Subscribe connectionID to a topic.
     // ID 255 is the helper/key slot and is never subscribable.
-    // Example log: [UdonMQTT] 123456789 SUB 0 dGVzdC90b3BpYw==
+    // Example log: [UdonMQTT] k7q2-ab12cd34 SUB 0 test/topic
     // </summary>
     public bool _u_MQTTSubscribe(int connectionID, string topic, UdonSharpBehaviour mqttObject)
     {
@@ -821,8 +821,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
                     {
                         connectionRequesters[connectionID] = mqttObject;
                         connectionIsMQTT[connectionID] = true;
-                        byte[] utf16Bytes = _u_EncodingUnicodeGetBytes(topic);
-                        Debug.Log(DATA_PREFIX + " " + connectionKey + " SUB" + " " + connectionID + " " + Convert.ToBase64String(utf16Bytes));
+                        Debug.Log(DATA_PREFIX + " " + connectionKey + " SUB" + " " + connectionID + " " + _u_LogArg(topic));
                         result = true;
                     }
                 }
@@ -833,7 +832,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     }
     // <summary>
     // Unsubscribe connectionID from its topic.
-    // Example log: [UdonMQTT] 123456789 UNSUB 0
+    // Example log: [UdonMQTT] k7q2-ab12cd34 UNSUB 0
     // </summary>
     public bool _u_MQTTUnsubscribe(int connectionID, string topic)
     {
@@ -862,20 +861,51 @@ public class UdonMQTTManager : UdonSharpBehaviour
     }
 
     // <summary>
-    // Encodes a string to a UTF-16 LE byte array (2 bytes per character, little-endian).
-    // Used to base64-encode topics and payloads before writing them to the log.
+    // A command argument as log text: one byte of log per byte of plain text, no space, no control
+    // character and nothing any reader takes for a line break (Unicode's mandatory breaks LF, VT, FF,
+    // CR, NEL, LS and PS), so one log line carries exactly one command. String.Replace runs
+    // natively, unlike a loop over the characters.
+    //   \\ backslash   \s space   \n \r \t
+    //   \xHH the other C0 controls, DEL and the C1 controls (U+0000..U+00FF)
+    //   \u2028 \u2029 line and paragraph separator   \e the empty string
+    // Printable characters, Unicode included, stay as they are: VRChat writes its log as UTF-8.
     // </summary>
-    byte[] _u_EncodingUnicodeGetBytes(string s)
+    private string _u_LogArg(string s)
     {
-        byte[] data = new byte[s.Length * 2];
-        int offset = 0;
-        for (int i = 0; i < s.Length; i++)
+        if (s == null || s.Length == 0) return "\\e";
+        s = s.Replace("\\", "\\\\").Replace(" ", "\\s").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t");
+        if (_logArgControls == null) _u_InitLogArg();
+        if (s.IndexOfAny(_logArgControls) >= 0)
         {
-            ushort charUTF16 = Convert.ToUInt16(s[i]);
-            data[offset++] = (byte)(charUTF16 & 0xFF);
-            data[offset++] = (byte)((charUTF16 & 0xFF00) >> 8);
+            for (int i = 0; i < _logArgControls.Length; i++)
+                s = s.Replace(_logArgControlStrings[i], _logArgControlEscapes[i]);
         }
-        return data;
+        return s;
+    }
+
+    // The characters without a short escape: C0 controls except tab, LF and CR (29), DEL and the C1
+    // controls U+007F..U+009F (33), the line and paragraph separators (2).
+    private void _u_InitLogArg()
+    {
+        _logArgControls = new char[64];
+        _logArgControlStrings = new string[64];
+        _logArgControlEscapes = new string[64];
+        int n = 0;
+        for (int c = 0; c < 160; c++)
+        {
+            if ((c >= 32 && c < 127) || c == 9 || c == 10 || c == 13) continue;
+            n = _u_AddLogArgEscape(n, c, "\\x" + c.ToString("X2"));
+        }
+        n = _u_AddLogArgEscape(n, 0x2028, "\\u2028");
+        _u_AddLogArgEscape(n, 0x2029, "\\u2029");
+    }
+
+    private int _u_AddLogArgEscape(int n, int c, string escape)
+    {
+        _logArgControls[n] = (char)c;
+        _logArgControlStrings[n] = _logArgControls[n].ToString();
+        _logArgControlEscapes[n] = escape;
+        return n + 1;
     }
 
     // <summary>

@@ -14,13 +14,15 @@ using UnityEngine;
 //   trailer  CC                channel = checksum >> 14 (bit 3 clear), number = checksum & 127,
 //                              value = (checksum >> 7) & 127
 //   checksum = Fletcher-16 over seq, flags (SOL<<1 | EOL), len and the payload bytes.
+//   query    CC                channel bit 3 clear outside a frame, value = query id (0..127)
 // SOL starts a new container, EOL completes it; a container may span many frames.
 //
-// Acknowledgements are log lines the bridge tails:
+// Answers are log lines the bridge tails; nothing is logged while no frame is under way:
 //   [UdonMQTT] MACK <seq>   frame accepted (repeated for a duplicate, whose payload is dropped)
 //   [UdonMQTT] MNAK <seq>   frame arrived incomplete or corrupt; the bridge resends it right away
-//   [UdonMQTT] MRDY <seq>   once per readyIntervalSeconds without traffic, checked again a few rendered frames
-//                           later and after any frame time hike: the last accepted seq, -1 = none
+//   [UdonMQTT] MRDY <seq> <id>   answer to query <id>: the last accepted seq, -1 = none
+// MIDI keeps the order of events, so a query reaches this behaviour after every frame the bridge sent
+// before it, also after a frame time hike delayed them: a frame its MRDY reports missing is lost.
 //
 // VRChat's PortMidi adapter reads at most 128 events per frame and overruns its buffer beyond that, so the
 // bridge caps a frame at 64 events: even a frame and its resend waiting together stay within the limit.
@@ -34,8 +36,6 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
 
     [SerializeField, Tooltip("The UdonMQTT Manager that receives the containers (empty = the manager this object sits under). Only its active ingress client listens to MIDI.")]
     private UdonMQTTManager mqttManager;
-    [SerializeField, Tooltip("Seconds without traffic between MRDY lines (the bridge's loss recovery)")]
-    private float readyIntervalSeconds = 1f;
     [SerializeField, Tooltip("Log every frame and container")]
     private bool debugMode = false;
 
@@ -54,18 +54,6 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
     private int _acc;
     private int _accBits;
     private int _lastSeq = -1;
-    private float _lastActivity;
-    private bool _readyLoopArmed;
-
-    // An idle tick logs MRDY only after a check a few rendered frames later, and only when those frames
-    // came quickly: MIDI events that waited during a frame time hike reach this behaviour after the
-    // first frame that follows it, and an MRDY in that frame would report a frame missing that is about
-    // to arrive. Every hike between the tick and the check moves the check past it.
-    const int READY_CONFIRM_FRAMES = 2;
-    const float READY_CONFIRM_MAX_SECONDS = 0.5f;
-    const int READY_CONFIRM_MAX_RETRIES = 10;
-    private float _readyConfirmStart;
-    private int _readyConfirmRetries;
 
     private int _framesOk;
     private int _framesBad;
@@ -89,8 +77,6 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
         // the Manager prefab carries this behaviour on a child object
         if (mqttManager == null) mqttManager = GetComponentInParent<UdonMQTTManager>();
         _u_Init();
-        _lastActivity = Time.realtimeSinceStartup;
-        _u_ArmReadyLoop();
     }
 
     private void _u_Init()
@@ -123,14 +109,15 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
         if (!_u_Active()) return;
         _u_Init();
         if ((channel & 8) != 0) _u_Header(channel, number, value);
-        else _u_Trailer(channel, number, value);
+        else if (_inFrame) _u_Trailer(channel, number, value);
+        else Debug.Log(DATA_PREFIX + " MRDY " + _lastSeq + " " + value);
     }
 
     private void _u_Header(int channel, int number, int value)
     {
         if (_inFrame)
         {
-            // the previous frame never got its trailer: it is lost, the bridge resends it after MRDY
+            // the previous frame never got its trailer: it is lost, the bridge resends it after its query
             _framesBad++;
             if (debugMode) Debug.Log(LOG_PREFIX + " Frame " + _seq + " cut off by the next header.");
         }
@@ -174,7 +161,6 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
             return;
         }
 
-        _lastActivity = Time.realtimeSinceStartup;
         if (_seq == _lastSeq)
         {
             _framesDup++;
@@ -297,45 +283,5 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
             }
         }
         return new string(_charBuf, 0, outLen);
-    }
-
-    private void _u_ArmReadyLoop()
-    {
-        if (_readyLoopArmed) return;
-        _readyLoopArmed = true;
-        SendCustomEventDelayedSeconds(nameof(_u_ReadyTick), readyIntervalSeconds);
-    }
-
-    public void _u_ReadyTick()
-    {
-        if (_u_Active() && Time.realtimeSinceStartup - _lastActivity >= readyIntervalSeconds)
-        {
-            // the loop stays armed through the check
-            _readyConfirmStart = Time.realtimeSinceStartup;
-            _readyConfirmRetries = 0;
-            SendCustomEventDelayedFrames(nameof(_u_ReadyConfirm), READY_CONFIRM_FRAMES);
-            return;
-        }
-        _readyLoopArmed = false;
-        _u_ArmReadyLoop();
-    }
-
-    public void _u_ReadyConfirm()
-    {
-        float now = Time.realtimeSinceStartup;
-        if (now - _readyConfirmStart > READY_CONFIRM_MAX_SECONDS && _readyConfirmRetries < READY_CONFIRM_MAX_RETRIES)
-        {
-            // a frame time hike fell between the tick and now: check again a few frames after it
-            _readyConfirmRetries++;
-            _readyConfirmStart = now;
-            SendCustomEventDelayedFrames(nameof(_u_ReadyConfirm), READY_CONFIRM_FRAMES);
-            return;
-        }
-        if (_u_Active() && now - _lastActivity >= readyIntervalSeconds)
-        {
-            Debug.Log(DATA_PREFIX + " MRDY " + _lastSeq);
-        }
-        _readyLoopArmed = false;
-        _u_ArmReadyLoop();
     }
 }

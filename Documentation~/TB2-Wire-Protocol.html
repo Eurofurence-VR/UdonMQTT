@@ -552,11 +552,11 @@ public static string FrameAck(char tag, int connectionId) =&gt;
   </div>
 
   <h3>Neither: the manager log lines</h3>
-  <p>The world's egress to the bridge is the VRChat log, not a suite payload. Those lines are commands with base64 of UTF-16 LE strings and no record framing:</p>
-  <pre><code>[UdonMQTT] &lt;key&gt; PUB  &lt;b64 topic&gt; &lt;b64 data&gt;
-[UdonMQTT] &lt;key&gt; PUBR &lt;b64 topic&gt; &lt;b64 data&gt;
-[UdonMQTT] &lt;key&gt; SUB  &lt;connID&gt; &lt;b64 topic&gt;
-[UdonMQTT] &lt;key&gt; RESUB &lt;connID&gt; &lt;b64 topic&gt;
+  <p>The world's egress to the bridge is the VRChat log, not a suite payload. Those lines are commands with escaped text arguments and no record framing (2.6). The escapes keep an argument free of spaces, control characters and every Unicode mandatory line break: <code>\\</code> backslash, <code>\s</code> space, <code>\n</code> <code>\r</code> <code>\t</code>, <code>\xHH</code> the other C0 controls, DEL and the C1 controls, <code>\u2028</code> <code>\u2029</code>, <code>\e</code> an empty argument. Printable characters, Unicode included, stay as they are.</p>
+  <pre><code>[UdonMQTT] &lt;key&gt; PUB  &lt;topic&gt; &lt;data&gt;
+[UdonMQTT] &lt;key&gt; PUBR &lt;topic&gt; &lt;data&gt;
+[UdonMQTT] &lt;key&gt; SUB  &lt;connID&gt; &lt;topic&gt;
+[UdonMQTT] &lt;key&gt; RESUB &lt;connID&gt; &lt;topic&gt;
 [UdonMQTT] &lt;key&gt; UNSUB &lt;connID&gt;
 [UdonMQTT] PING        [UdonMQTT] RESET        [UdonMQTT] BADLINE d|l|p|r</code></pre>
 </section>
