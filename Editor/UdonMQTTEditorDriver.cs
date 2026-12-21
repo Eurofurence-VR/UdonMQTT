@@ -879,11 +879,13 @@ public static class UdonMQTTEditorDriver
         return TryInject("_editorInjectedLine", "_u_EditorConsumeInjectedLine", container);
     }
 
+#if UDONMQTT_KEYBOARD_INGRESS
     /// <summary>Injects a base64 line through the manager's full decode + parse path.</summary>
     private static bool TryInjectB64(string b64Line)
     {
         return TryInject("_editorInjectedB64", "_u_EditorConsumeInjectedB64", b64Line);
     }
+#endif
 
     private static bool TryInject(string field, string eventName, string value)
     {
@@ -1231,20 +1233,24 @@ public static class UdonMQTTEditorDriver
                     {
                         EditorGUILayout.HelpBox(
                             "Injects a TB2 container (m<id>,<len>:<payload>; records) directly into " +
-                            "UdonMQTTManager, bypassing MQTT entirely. \"As base64\" runs the full " +
-                            "decode path instead of the record parser only.",
+                            "UdonMQTTManager, bypassing MQTT entirely. \"As base64\" (keyboard builds, " +
+                            "UDONMQTT_KEYBOARD_INGRESS) runs the full decode path instead of the record parser only.",
                             MessageType.None);
                         _manualContainer = EditorGUILayout.TextArea(_manualContainer, GUILayout.Height(52));
+#if UDONMQTT_KEYBOARD_INGRESS
                         _manualAsB64 = EditorGUILayout.ToggleLeft("Treat as base64 line (full decode path)", _manualAsB64);
+#endif
 
                         using (new EditorGUI.DisabledScope(
                             !EditorApplication.isPlaying || string.IsNullOrWhiteSpace(_manualContainer)))
                         {
                             if (GUILayout.Button(_manualAsB64 ? "Inject Base64 Line" : "Inject Container"))
                             {
-                                bool injected = _manualAsB64
-                                    ? TryInjectB64(_manualContainer)
-                                    : TryInjectLine(_manualContainer);
+                                bool injected =
+#if UDONMQTT_KEYBOARD_INGRESS
+                                    _manualAsB64 ? TryInjectB64(_manualContainer) :
+#endif
+                                    TryInjectLine(_manualContainer);
                                 if (injected)
                                     Debug.Log($"{LOG_PREFIX} [Manual] Injected: {_manualContainer}");
                                 else

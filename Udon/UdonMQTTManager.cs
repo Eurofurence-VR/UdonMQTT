@@ -4,7 +4,9 @@ using UnityEngine;
 using VRC.SDKBase;
 using VRC.SDK3.Data;
 
-// UdonMQTT Manager: the modem between the world and the broker (log egress, keyboard ingress, TB2 records).
+// UdonMQTT Manager: the modem between the world and the broker (log egress, TB2 records from the MIDI ingress).
+// Keyboard ingress (Input.inputString, read every frame) is compiled in only with the scripting define
+// UDONMQTT_KEYBOARD_INGRESS; without it nothing in this behaviour runs per frame.
 // Authorization: the whitelisted player(s) - or, with a UdonMQTT Security Manager assigned, the ONE player it
 // names as the active ingress - run the bridge; everyone else's manager stays idle. See README.md.
 [
@@ -25,7 +27,9 @@ public class UdonMQTTManager : UdonSharpBehaviour
     const string LOG_PREFIX = "[UdonMQTTInfo]";
 
     // TB2 wire format limits (must match the bridge)
+#if UDONMQTT_KEYBOARD_INGRESS
     const int MAX_B64_LINE = 10920;         // 4096-byte record framed + base64, rounded up
+#endif
     const int MAX_RECORDS_PER_LINE = 64;    // armor; bridge default is 16
     const int MAX_PAYLOAD_UNITS = 4096;     // payload length in UTF-16 code units
     const int MAX_KEY_UNITS = 256;          // connection key length bound
@@ -35,9 +39,11 @@ public class UdonMQTTManager : UdonSharpBehaviour
     string connectionKey = "";
     bool[] connectionIsMQTT;
 
-    // TB2 decoder state (allocated once in _u_EnsureInit)
+#if UDONMQTT_KEYBOARD_INGRESS
+    // TB2 decoder state (allocated once in _u_Initialize)
     private int[] _b64Val;                  // 128-entry base64 LUT, -1 = skip (also filters stray keystrokes)
     private char[] _decodeBuf;              // decoded container buffer (max 8190 chars for a MAX_B64_LINE line)
+#endif
 
     // TB2 observability. Public so editor tooling can read them; never serialized.
     [NonSerialized] public int _linesCorrupt = 0;       // lines dropped at decode or parse stage
@@ -55,7 +61,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
     private string[] _logArgControlEscapes;
     private string managerTopic; // The topic this manager listens to for helper messages, derived from managerTopicPrefix and managerWorldId
 
-    // Update loop
+    // Keepalive
     float secondsSinceLastPing = 0;
     bool awaitingPong;
     float secondsSinceAwaitingPong = 0;
@@ -113,14 +119,18 @@ public class UdonMQTTManager : UdonSharpBehaviour
     {
         return (whitelistedUsers != null && index >= 0 && index < whitelistedUsers.Length && whitelistedUsers[index] != null) ? whitelistedUsers[index] : "";
     }
+#if UDONMQTT_KEYBOARD_INGRESS
     private string keyboardInput = ""; // Used to store keyboard input characters
+#endif
 
 #if UNITY_EDITOR
     // Editor injection bridge (works via UdonBehaviour SetProgramVariable + SendCustomEvent).
     // Two levels: _editorInjectedLine feeds a decoded container into the record parser,
-    // _editorInjectedB64 feeds a base64 line through the full decode+parse path.
+    // _editorInjectedB64 (keyboard builds) feeds a base64 line through the full decode+parse path.
     [NonSerialized] public string _editorInjectedLine;
+#if UDONMQTT_KEYBOARD_INGRESS
     [NonSerialized] public string _editorInjectedB64;
+#endif
 
     [NonSerialized] public bool  editorOnline;
     [NonSerialized] public bool  editorAuthorized;
@@ -158,6 +168,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
         }
     }
 
+#if UDONMQTT_KEYBOARD_INGRESS
     // <summary>
     // Injects a raw base64 line (full decode + parse path), then clears it.
     // Exercises exactly what the keyboard channel would deliver, minus Input.inputString.
@@ -171,11 +182,12 @@ public class UdonMQTTManager : UdonSharpBehaviour
             _editorInjectedB64 = "";
         }
     }
+#endif
 
 #endif
 
     // <summary>
-    // Allocates the connection tables, the base64 LUT, and the decode buffer exactly once.
+    // Allocates the connection tables (and in a keyboard build the base64 LUT and the decode buffer) exactly once.
     // Safe to call repeatedly; editor injection may run before Start() on an inactive object.
     // </summary>
     private void _u_Initialize()
@@ -185,6 +197,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
             connectionRequesters = new UdonSharpBehaviour[MAX_ACTIVE_CONNECTIONS];
             connectionIsMQTT = new bool[MAX_ACTIVE_CONNECTIONS];
 
+#if UDONMQTT_KEYBOARD_INGRESS
             _b64Val = new int[128];
             for (int i = 0; i < 128; i++)
             {
@@ -206,6 +219,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
             // Sized from the line limit: MAX_B64_LINE chars decode to at most
             // MAX_B64_LINE*6/8 bytes, and output chars never exceed input bytes.
             _decodeBuf = new char[(MAX_B64_LINE * 6) / 8 + 2];
+#endif
         }
     }
 
@@ -243,7 +257,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
             Debug.Log(DATA_PREFIX + " RESET");
             if (Networking.LocalPlayer != null)
                 managerTopic = managerTopicPrefix + "/" + managerWorldId + "/" + _u_MD5Hash(Networking.LocalPlayer.displayName);
-            secondsSinceLastPing = PING_INTERVAL_SECONDS;   // ping on the next frame
+            secondsSinceLastPing = PING_INTERVAL_SECONDS;   // ping on the next keepalive step
             awaitingPong = false;
             secondsSinceAwaitingPong = 0;
             if (debugMode) Debug.Log(LOG_PREFIX + " This client is the MQTT ingress now.");
@@ -260,7 +274,9 @@ public class UdonMQTTManager : UdonSharpBehaviour
             awaitingPong = false;
             secondsSinceAwaitingPong = 0;
             connectionKey = "";
+#if UDONMQTT_KEYBOARD_INGRESS
             keyboardInput = "";
+#endif
             for (int i = 0; i < MAX_USABLE_CONNECTIONS; i++)
             {
                 UdonSharpBehaviour requester = connectionRequesters[i];
@@ -418,6 +434,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
         }
     }
 
+#if UDONMQTT_KEYBOARD_INGRESS
     // <summary>
     // Decodes one typed base64 line into the TB2 container string and dispatches its records.
     // Shared by the keyboard path and the editor base64 injection hook, so both run
@@ -444,6 +461,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
             Debug.Log(DATA_PREFIX + " BADLINE l");
         }
     }
+#endif
 
     // <summary>
     // Feeds one decoded TB2 container from another ingress channel (UdonMQTTMidiIngress) into the record
@@ -456,6 +474,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
         _u_DispatchLine(container);
     }
 
+#if UDONMQTT_KEYBOARD_INGRESS
     // <summary>
     // Streaming base64 + UTF-8 decoder: base64 chars fold into a 6-bit accumulator, each
     // completed byte folds through UTF-8 sequence state, completed code points are written
@@ -561,6 +580,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
 
         return new string(_decodeBuf, 0, outLen);
     }
+#endif
 
     // <summary>
     // Walks the TB2 container and dispatches each record:
@@ -698,16 +718,13 @@ public class UdonMQTTManager : UdonSharpBehaviour
     }
 
     // <summary>
-    // Handles ping/pong keepalive, detects connection loss, and reads base64-encoded TB2
-    // container lines arriving character-by-character via the keyboard input stream.
-    // Runs every rendered frame — Input.inputString is a one-frame snapshot, any slower
-    // cadence silently drops characters. The bridge terminates lines with '|' (a plain
-    // text char, so no Enter presses ever reach VRChat); '|' is the only terminator.
+    // Ping/pong keepalive: pings the helper every PING_INTERVAL_SECONDS and marks the connection lost when no
+    // pong arrives within PONG_TIMEOUT_SECONDS. Stepped by _u_KeepaliveTick, or by Update in a keyboard build.
     // </summary>
-    void Update()
+    private void _u_Keepalive(float deltaSeconds)
     {
         if (authorized) {
-            secondsSinceLastPing += Time.deltaTime;
+            secondsSinceLastPing += deltaSeconds;
             if (_lastOnline != online)
             {
                 Debug.Log($"{LOG_PREFIX} ONLINE");
@@ -726,7 +743,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
                 // Wall-clock timeout: VRChat may lag, but the helper never should. If no
                 // pong arrives within the window (sized for the longest legal line that
                 // can occupy the channel), the connection is considered dead.
-                secondsSinceAwaitingPong += Time.deltaTime;
+                secondsSinceAwaitingPong += deltaSeconds;
                 if (secondsSinceAwaitingPong > PONG_TIMEOUT_SECONDS && online)
                 {
                     Debug.LogError(LOG_PREFIX + " Pong timeout. We are now offline.");
@@ -735,7 +752,20 @@ public class UdonMQTTManager : UdonSharpBehaviour
                     connectionLost = true;
                 }
             }
+        }
+    }
 
+#if UDONMQTT_KEYBOARD_INGRESS
+    // <summary>
+    // Keepalive, and base64-encoded TB2 container lines arriving character-by-character via the
+    // keyboard input stream. Runs every rendered frame — Input.inputString is a one-frame snapshot,
+    // any slower cadence silently drops characters. The bridge terminates lines with '|' (a plain
+    // text char, so no Enter presses ever reach VRChat); '|' is the only terminator.
+    // </summary>
+    void Update()
+    {
+        _u_Keepalive(Time.deltaTime);
+        if (authorized) {
             foreach (char c in Input.inputString)
             {
                 // '|' is the bridge's line delimiter: printable ASCII outside the base64
@@ -759,6 +789,30 @@ public class UdonMQTTManager : UdonSharpBehaviour
             }
         }
     }
+#else
+    const float KEEPALIVE_TICK_SECONDS = 0.5f;
+    private float _lastKeepaliveTime = -1f;
+
+    void OnEnable()
+    {
+        SendCustomEventDelayedSeconds(nameof(_u_KeepaliveTick), KEEPALIVE_TICK_SECONDS);
+    }
+
+    // <summary>
+    // Steps the keepalive twice a second. Delayed events cannot be cancelled, so a loop that finds another
+    // one stepped less than half a tick ago ends itself (a second OnEnable can start a second loop while
+    // the first is still pending). Time.time advances like the summed Time.deltaTime of a keyboard build.
+    // </summary>
+    public void _u_KeepaliveTick()
+    {
+        float now = Time.time;
+        if (_lastKeepaliveTime >= 0f && now - _lastKeepaliveTime < KEEPALIVE_TICK_SECONDS * 0.5f) return;
+        float delta = _lastKeepaliveTime >= 0f ? Mathf.Min(now - _lastKeepaliveTime, 1f) : KEEPALIVE_TICK_SECONDS;
+        _lastKeepaliveTime = now;
+        _u_Keepalive(delta);
+        SendCustomEventDelayedSeconds(nameof(_u_KeepaliveTick), KEEPALIVE_TICK_SECONDS);
+    }
+#endif
 
     // <summary>
     // Publish data to a topic.

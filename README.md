@@ -10,15 +10,17 @@ MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker int
 
 ```
 VRChat World (Udon)  --log file-->  Helper App  <-MQTT->  Broker
-VRChat World (Udon)  <-keyboard--  Helper App
+VRChat World (Udon)  <-keyboard--  Helper App   (opt-in, scripting define UDONMQTT_KEYBOARD_INGRESS)
 VRChat World (Udon)  <---MIDI----  Helper App   (2.5, VRChat started with --midi=<port>)
 ```
 
 VRChat does not allow outbound network connections from Udon. UdonMQTT works around this using two separate channels:
 
 - **Egress (Udon -> Broker):** `UdonMQTTManager` writes structured commands to the Unity log (`Debug.Log`) using the `[UdonMQTT]` prefix. The helper app tails the Unity log file and executes the corresponding MQTT operations.
-- **Ingress (Broker -> Udon):** The helper app types base64-encoded TB2 lines into the VRChat window via keyboard simulation. `UdonMQTTManager` reads `Input.inputString` each frame, accumulates characters until a `|`, then decodes and dispatches the records.
-- **MIDI ingress (2.5):** alternatively the helper app sends the same TB2 lines as framed Note On / Note Off / Control Change events over a virtual MIDI port. `UdonMQTTMidiIngress` reassembles them and hands each line to the manager's record parser. Both channels are open at the same time; the helper app chooses (UdonMQTT-Bridge 1.4+, `IngressMode`; MIDI is the default since 1.5). See [MIDI ingress](#5-midi-ingress-25).
+- **Keyboard ingress (opt-in since 2.7):** in a world built with the scripting define `UDONMQTT_KEYBOARD_INGRESS` the helper app can type base64-encoded TB2 lines into the VRChat window. `UdonMQTTManager` then reads `Input.inputString` each frame, accumulates characters until a `|`, then decodes and dispatches the records. See [Keyboard ingress](#6-keyboard-ingress-opt-in-27).
+- **MIDI ingress (2.5):** the helper app sends TB2 lines as framed Note On / Note Off / Control Change events over a virtual MIDI port. `UdonMQTTMidiIngress` reassembles them and hands each line to the manager's record parser. MIDI is the default and, without the keyboard define, the only ingress; UdonMQTT-Bridge sends over MIDI by default since 1.5 and builds without keyboard ingress since 1.7. See [MIDI ingress](#5-midi-ingress-25).
+
+Without the keyboard define nothing of UdonMQTT runs per frame: MIDI events arrive as callbacks, and a delayed event steps the ping/pong keepalive twice a second.
 
 The helper app must be running on the same machine as VRChat.
 
@@ -28,7 +30,7 @@ The helper app must be running on the same machine as VRChat.
 
 | Component | Description |
 |---|---|
-| `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), reads TB2 lines from the keyboard stream (ingress), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
+| `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), parses the TB2 lines of the ingress (MIDI; the keyboard stream with `UDONMQTT_KEYBOARD_INGRESS`), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
 | `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client. Connects to a real broker during Play Mode, intercepts `[UdonMQTT]` log lines, and sends responses directly into `UdonMQTTManager` -- no helper app needed for testing. |
 | `UdonMQTT Manager.prefab` | Pre-configured prefab with `UdonMQTTManager` ready to drop into a scene. Since 2.5 its child `MIDI Ingress` carries the MIDI receiver. |
 | `UdonMQTTMidiIngress` (Udon, 2.5) | Receives TB2 lines over MIDI (with a VRC Midi Listener on the same object), checks every frame, acknowledges it in the log and feeds complete lines to `UdonMQTTManager._u_IngestContainer`. Only the active ingress client listens. |
@@ -61,11 +63,12 @@ World package and helper app change their log format together, so a world needs 
 
 | UdonMQTT (world) | UdonMQTT-Bridge |
 |---|---|
+| 2.7 | 1.6 or newer. Typed lines need the world's `UDONMQTT_KEYBOARD_INGRESS` define and, from Bridge 1.7, a bridge built with `-p:KeyboardIngress=true`. |
 | 2.6 | 1.6 or newer. Reads the escaped-text log arguments and answers the MIDI queries of 2.6. |
 | 2.5 | 1.4 or 1.5 (MIDI ingress). Recovery after a quick helper restart needs 2.5.1 with 1.5. |
 | 2.0 - 2.4 | 1.0 - 1.5, keyboard ingress (on 1.4 and 1.5 `IngressMode` `keyboard`). |
 
-UdonMQTT-Bridge 1.6 does not read the base64 log arguments of worlds before 2.6, and older bridges do not read the escaped text of 2.6.
+UdonMQTT-Bridge 1.6 and newer do not read the base64 log arguments of worlds before 2.6, and older bridges do not read the escaped text of 2.6 and newer.
 
 ### 3. Authorization
 
@@ -106,7 +109,7 @@ UdonMQTT-Bridge sends over MIDI by default (`IngressMode` `midi`, `MidiDeviceNam
    ![loopMIDI Advanced tab: Feedback-Detection off](Documentation~/images/loopmidi-feedback-off.png)
 
 3. Start VRChat with `--midi=UdonMQTT` (VRChat opens the first MIDI input whose name contains that text).
-4. Start UdonMQTT-Bridge. The keyboard channel stays open in the world; the bridge types only with `IngressMode` `keyboard` or with its opt-in `MidiFallbackToKeyboard`.
+4. Start UdonMQTT-Bridge. A world built with the keyboard define reads typed lines as well ([Keyboard ingress](#6-keyboard-ingress-opt-in-27)); a bridge with keyboard ingress types only with `IngressMode` `keyboard` or with its opt-in `MidiFallbackToKeyboard`.
 
 | Field | Description |
 |---|---|
@@ -114,6 +117,10 @@ UdonMQTT-Bridge sends over MIDI by default (`IngressMode` `midi`, `MidiDeviceNam
 | `debugMode` | Logs every frame problem and every line. |
 
 Read-only counters for panels: `FramesOk`, `FramesBad`, `FramesDuplicate`, `LinesOk`, `LinesBad`, `BytesOk`, `LastLineBytes`, `LastSeq`.
+
+### 6. Keyboard ingress (opt-in, 2.7)
+
+The keyboard reader is compiled in only with the scripting define `UDONMQTT_KEYBOARD_INGRESS` (**Project Settings -> Player -> Scripting Define Symbols** of the PC platform; UdonSharp compiles with the project's defines). With it, `UdonMQTTManager` has an `Update` that reads `Input.inputString` every frame and steps the keepalive; without it, typed text never reaches the manager and nothing of it runs per frame. MIDI ingress works either way. The bridge must be able to type too: UdonMQTT-Bridge 1.7 and newer only when built with `-p:KeyboardIngress=true`, set to `IngressMode` `keyboard`.
 
 ---
 
@@ -132,7 +139,7 @@ Configure host, port, TLS, and credentials in the settings window. Settings are 
 | **Connection Flap** | Repeatedly force-drops and reconnects to stress-test reconnect handling in your subscriber scripts. Configurable drop count and connected duration. |
 | **Message Blackhole** | Silently discards all incoming MQTT messages before they reach Udon, without disconnecting. Useful for testing stale-state handling. |
 | **Ping Timeout Simulation** | Suppresses the editor's PING response so Udon never receives the session key. Simulates an unresponsive helper app or bridge timeout. |
-| **Manual Container Inject** | Injects a TB2 container (records such as `m<id>,<len>:<payload>;`) directly into `UdonMQTTManager`, bypassing MQTT entirely; "Treat as base64 line" runs the full keyboard decode path instead. Quick-fill buttons for `msg`, `key`, `sub-ok`, `unsub-ok` and a 16-record batch, plus an inject to one subscription ID. |
+| **Manual Container Inject** | Injects a TB2 container (records such as `m<id>,<len>:<payload>;`) directly into `UdonMQTTManager`, bypassing MQTT entirely; "Treat as base64 line" (keyboard builds only) runs the full keyboard decode path instead. Quick-fill buttons for `msg`, `key`, `sub-ok`, `unsub-ok` and a 16-record batch, plus an inject to one subscription ID. |
 | **Test Publish** | Publishes a message to any topic from the editor. "Publish (no connection)" sends directly into Udon without going through the broker. |
 | **Active Subscriptions** | Live view of all topic filters and their connection IDs. |
 
@@ -221,6 +228,8 @@ An idle world writes one `PING` about every 10 s, plus one `MACK` per pong when 
 
 ### Inbound records (helper -> Udon, via keyboard stream)
 
+Typed only into a world built with `UDONMQTT_KEYBOARD_INGRESS`. The records are the same on the MIDI channel below, which carries them as UTF-8 bytes instead of base64.
+
 Each line is the base64 of a UTF-8 TB2 container, ended by `|`. The terminator is printable and outside the base64 alphabet, so it can never submit VRChat UI. A container is TB2 records back to back, for example `m88,11:hello world;m3,2:up;s7;`.
 
 | Record | Meaning |
@@ -249,6 +258,14 @@ The MIDI channel carries the same TB2 lines as UTF-8 bytes (no base64). A line i
 ---
 
 ## Changes
+
+### 2.7.0
+
+MIDI only by default.
+
+- Keyboard ingress is compiled in only with the scripting define `UDONMQTT_KEYBOARD_INGRESS`. Without it `UdonMQTTManager` has no `Update`: the ping/pong keepalive steps twice a second on a delayed event (`_u_KeepaliveTick`), and the base64 decoder is left out. With it, `Update` reads `Input.inputString` and steps the keepalive as before. A world that receives typed lines needs the define after this update.
+- Editor driver: the base64 line inject is offered in keyboard builds only.
+- UdonMQTT-Bridge 1.7 likewise builds without keyboard ingress unless asked to.
 
 ### 2.6.1
 
