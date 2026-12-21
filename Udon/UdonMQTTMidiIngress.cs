@@ -223,7 +223,7 @@ public class UdonMQTTMidiIngress : UdonSharpBehaviour
         return (s2 << 8) | s1;
     }
 
-    // UTF-8 to UTF-16 with the same rules as the manager's keyboard decoder: invalid sequences, surrogate-range
+    // UTF-8 to UTF-16: invalid sequences, surrogate-range
     // and out-of-range code points are dropped, so a corrupt container can never hand invalid UTF-16 on.
     private string _u_DecodeUtf8(int length)
     {

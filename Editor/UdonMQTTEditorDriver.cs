@@ -308,10 +308,41 @@ public static class UdonMQTTEditorDriver
         return Encoding.UTF8.GetString(bytes);
     }
 
-    private static string DecodeBase64Utf8(string b64)
+    // Topics and payloads in the manager's log lines are escaped text (UdonMQTTManager._u_LogArg):
+    // \\ backslash, \s space, \n \r \t, \xHH, \uHHHH, \e = empty. Returns null on a broken escape.
+    private static string DecodeLogArg(string arg)
     {
-        try { return DecodeTextPayload(Convert.FromBase64String(b64)); }
-        catch { return ""; }
+        if (string.IsNullOrEmpty(arg)) return null;
+        if (arg == "\\e") return "";
+        if (arg.IndexOf('\\') < 0) return arg;
+        var sb = new StringBuilder(arg.Length);
+        for (int i = 0; i < arg.Length; i++)
+        {
+            char c = arg[i];
+            if (c != '\\') { sb.Append(c); continue; }
+            if (++i >= arg.Length) return null;
+            switch (arg[i])
+            {
+                case '\\': sb.Append('\\'); break;
+                case 's': sb.Append(' '); break;
+                case 'n': sb.Append('\n'); break;
+                case 'r': sb.Append('\r'); break;
+                case 't': sb.Append('\t'); break;
+                case 'x':
+                case 'u':
+                {
+                    int digits = arg[i] == 'x' ? 2 : 4;
+                    if (i + digits >= arg.Length) return null;
+                    if (!int.TryParse(arg.Substring(i + 1, digits), System.Globalization.NumberStyles.HexNumber,
+                            System.Globalization.CultureInfo.InvariantCulture, out int v)) return null;
+                    sb.Append((char)v);
+                    i += digits;
+                    break;
+                }
+                default: return null;
+            }
+        }
+        return sb.ToString();
     }
 
     // ── Unity log → MQTT commands ─────────────────────────────────────────────
@@ -361,7 +392,8 @@ public static class UdonMQTTEditorDriver
                     if (args.Length < 4) return;
                     if (!int.TryParse(args[2], out var subId)) return;
                     {
-                        var topic = DecodeBase64Utf8(args[3]);
+                        var topic = DecodeLogArg(args[3]);
+                        if (topic == null) return;
                         Debug.Log($"{LOG_PREFIX} Subscribe request id={subId} topic={topic}.");
                         EditorApplication.delayCall += () =>
                         {
@@ -402,8 +434,9 @@ public static class UdonMQTTEditorDriver
                 case "PUBR":
                     if (args.Length < 4) return;
                     {
-                        var topic  = DecodeBase64Utf8(args[2]);
-                        var data   = DecodeBase64Utf8(args[3]);
+                        var topic  = DecodeLogArg(args[2]);
+                        var data   = DecodeLogArg(args[3]);
+                        if (topic == null || data == null) return;
                         var retain = cmd == "PUBR";
                         Debug.Log($"{LOG_PREFIX} Publish request topic={topic} retain={retain} data={data}");
                         EditorApplication.delayCall += () =>
@@ -879,13 +912,6 @@ public static class UdonMQTTEditorDriver
         return TryInject("_editorInjectedLine", "_u_EditorConsumeInjectedLine", container);
     }
 
-#if UDONMQTT_KEYBOARD_INGRESS
-    /// <summary>Injects a base64 line through the manager's full decode + parse path.</summary>
-    private static bool TryInjectB64(string b64Line)
-    {
-        return TryInject("_editorInjectedB64", "_u_EditorConsumeInjectedB64", b64Line);
-    }
-#endif
 
     private static bool TryInject(string field, string eventName, string value)
     {
@@ -946,7 +972,6 @@ public static class UdonMQTTEditorDriver
         private bool   _showScenarios  = true;
         private int    _flapDropCount  = 3;
         private string _manualContainer = "m0,5:hello;";
-        private bool   _manualAsB64;
         private int    _injectSubId;
         private string _injectPayload  = "hello";
         private bool   _showManualInject = true;
@@ -1233,24 +1258,16 @@ public static class UdonMQTTEditorDriver
                     {
                         EditorGUILayout.HelpBox(
                             "Injects a TB2 container (m<id>,<len>:<payload>; records) directly into " +
-                            "UdonMQTTManager, bypassing MQTT entirely. \"As base64\" (keyboard builds, " +
-                            "UDONMQTT_KEYBOARD_INGRESS) runs the full decode path instead of the record parser only.",
+                            "UdonMQTTManager, bypassing MQTT entirely.",
                             MessageType.None);
                         _manualContainer = EditorGUILayout.TextArea(_manualContainer, GUILayout.Height(52));
-#if UDONMQTT_KEYBOARD_INGRESS
-                        _manualAsB64 = EditorGUILayout.ToggleLeft("Treat as base64 line (full decode path)", _manualAsB64);
-#endif
 
                         using (new EditorGUI.DisabledScope(
                             !EditorApplication.isPlaying || string.IsNullOrWhiteSpace(_manualContainer)))
                         {
-                            if (GUILayout.Button(_manualAsB64 ? "Inject Base64 Line" : "Inject Container"))
+                            if (GUILayout.Button("Inject Container"))
                             {
-                                bool injected =
-#if UDONMQTT_KEYBOARD_INGRESS
-                                    _manualAsB64 ? TryInjectB64(_manualContainer) :
-#endif
-                                    TryInjectLine(_manualContainer);
+                                bool injected = TryInjectLine(_manualContainer);
                                 if (injected)
                                     Debug.Log($"{LOG_PREFIX} [Manual] Injected: {_manualContainer}");
                                 else

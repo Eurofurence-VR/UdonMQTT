@@ -285,11 +285,10 @@ html[data-device="mobile"] td .rec { font-size: 0.85rem; }
   <div class="head-main">
     <div class="eyebrow">OTT Labs · UdonMQTT</div>
     <h1>TB2 Protocol Suite</h1>
-    <p class="lede">The wire formats of UdonMQTT: <b>TB2</b> (tag-batch) for framed, batchable records such as the keyboard-ingress container, and <b>TS2</b> (tag-single) for one unframed record per application payload. One family of tags and integer fields, no JSON, parsed by position.</p>
+    <p class="lede">The wire formats of UdonMQTT: <b>TB2</b> (tag-batch) for framed, batchable records such as the ingress container, and <b>TS2</b> (tag-single) for one unframed record per application payload. One family of tags and integer fields, no JSON, parsed by position.</p>
     <div class="meta">
-      <div>Reference as of <b>2026-08-29</b></div>
-      <div>World package <b>UdonMQTT 2.0.2</b> +presence record (main)</div>
-      <div>Sender <b>UdonMQTT-Bridge 1.3.0</b></div>
+      <div>World package <b>UdonMQTT 2.6</b> and newer</div>
+      <div>Sender <b>UdonMQTT-Bridge 1.6</b> and newer</div>
       <div>Members <b>TB2</b> tag-batch, <b>TS2</b> tag-single (both generation 2, after JSON)</div>
     </div>
   </div>
@@ -359,22 +358,19 @@ html[data-device="mobile"] td .rec { font-size: 0.85rem; }
     <thead><tr><th>Transport</th><th>Container framing</th><th>Container limit</th></tr></thead>
     <tbody>
       <tr>
-        <td>Keyboard ingress (bridge to world)</td>
-        <td><code>base64(UTF-8(container))</code> followed by the line terminator <code>|</code>. The manager accumulates typed characters until <code>|</code>, decodes the line, and dispatches each record.</td>
-        <td>Line at most 10920 base64 characters; at most 64 records per line (bridge default 16); bridge batch budget <code>MaxBatchContainerBytes</code> default 1200 framed UTF-8 bytes, clamped to 4106. These are sender pacing limits and receiver armor, not wire fields.</td>
+        <td>MIDI ingress (bridge to world)</td>
+        <td><code>UTF-8(container)</code> in MIDI frames, the first with SOL, the last with EOL. <code>UdonMQTTMidiIngress</code> reassembles the line and hands it to the manager, which dispatches each record.</td>
+        <td>Line at most 16384 bytes; at most 64 records per line (bridge default 16); bridge batch budget <code>MaxBatchContainerBytes</code> default 1200 framed UTF-8 bytes, clamped to 4106. These are sender pacing limits and receiver armor, not wire fields.</td>
       </tr>
       <tr>
         <td>MQTT payload (either direction)</td>
         <td>The MQTT message boundary. The payload is the container as plain text; one record or several.</td>
-        <td>Per-topic contract. Anything delivered to the world through the keyboard channel is additionally bound by the 4096-unit payload limit of the <code class="rec">m</code> record that carries it.</td>
+        <td>Per-topic contract. Anything delivered to the world is additionally bound by the 4096-unit payload limit of the <code class="rec">m</code> record that carries it.</td>
       </tr>
     </tbody>
   </table>
   </div>
 
-  <div class="note">
-    <p>Records end with <code>|</code>, not Enter. It is printable ASCII outside the base64 alphabet, so it can never submit VRChat UI even if a text field has focus. It is the only terminator; stray <code>\n</code> or <code>\r</code> from a human keypress are skipped by the decoder like any other non-base64 character.</p>
-  </div>
 </section>
 
 <section id="parsing">
@@ -394,7 +390,7 @@ html[data-device="mobile"] td .rec { font-size: 0.85rem; }
 <section id="reference">
   <h2>4. Reference implementation</h2>
   <p>The bridge encoder is the reference for the framing. The editor driver and the world parser mirror it, and the three must change together.</p>
-  <pre><code>// Y:\Git\UdonMQTT-Bridge\UdonMQTT-Bridge\Core\KeyboardManager.cs
+  <pre><code>// Y:\Git\UdonMQTT-Bridge\UdonMQTT-Bridge\Core\IngressManager.cs
 public static string FrameData(int connectionId, string payload) =&gt;
     "m" + connectionId + "," + payload.Length + ":" + payload + ";";
 
@@ -416,7 +412,7 @@ public static string FrameAck(char tag, int connectionId) =&gt;
       <tr><td><code>FrameData(7, "Tür offen 🚪")</code></td><td><code class="rec">m7,12:Tür offen 🚪;</code></td><td>len counts UTF-16 units: 10 BMP chars plus one astral emoji (2 units) = 12</td></tr>
       <tr><td><code>FrameKey("123456789")</code></td><td><code class="rec">k9:123456789;</code></td><td>Text-only record, no leading comma</td></tr>
       <tr><td><code>FrameAck('s', 210)</code></td><td><code class="rec">s210;</code></td><td>Ack records carry no text and no length</td></tr>
-      <tr><td>EX1 container</td><td><code class="rec">m88,11:hello world;m3,2:up;s7;</code></td><td>Base64 of the UTF-8 bytes is byte-exact: <code>bTg4LDExOmhlbGxvIHdvcmxkO20zLDI6dXA7czc7</code></td></tr>
+      <tr><td>EX1 container</td><td><code class="rec">m88,11:hello world;m3,2:up;s7;</code></td><td>Records concatenate with nothing in between</td></tr>
     </tbody>
   </table>
   </div>
@@ -425,7 +421,7 @@ public static string FrameAck(char tag, int connectionId) =&gt;
 <section id="catalogue">
   <h2>5. TB2 records in use</h2>
 
-  <h3>Keyboard ingress container (bridge to UdonMQTTManager)</h3>
+  <h3>Ingress container (bridge to UdonMQTTManager)</h3>
   <div class="tablewrap">
   <table>
     <thead><tr><th>Record</th><th>Meaning</th><th>Fields</th></tr></thead>
@@ -485,8 +481,8 @@ public static string FrameAck(char tag, int connectionId) =&gt;
       <tr><td>Records per line</td><td class="num">64 max, 16 default</td><td><code>MAX_RECORDS_PER_LINE</code>; bridge <code>MaxRecordsPerLine</code></td></tr>
       <tr><td>Records per connection per line</td><td class="num">2</td><td>bridge <code>MaxRecordsPerConnectionPerLine</code>; keeps NetworkCalling relays under their rate caps</td></tr>
       <tr><td>Batch container budget</td><td class="num">1200 bytes default, 4106 max</td><td>bridge <code>MaxBatchContainerBytes</code>, framed UTF-8 bytes</td></tr>
-      <tr><td>Base64 line length</td><td class="num">10920 chars</td><td><code>MAX_B64_LINE</code>; a 4096-byte record framed and encoded, rounded up</td></tr>
-      <tr><td>Pong timeout</td><td class="num">15 s wall clock</td><td>Sized for the longest legal line typed at 400 chars/s (about 13 s) plus slack</td></tr>
+      <tr><td>Line length</td><td class="num">16384 bytes</td><td><code>UdonMQTTMidiIngress.MAX_LINE_BYTES</code></td></tr>
+      <tr><td>Pong timeout</td><td class="num">15 s game time</td><td>Wide slack for a pong behind a line, a MIDI query or a frame time hike</td></tr>
     </tbody>
   </table>
   </div>
@@ -518,7 +514,7 @@ public static string FrameAck(char tag, int connectionId) =&gt;
     <li><b>Parse</b> with a first-character switch on the tag, then <code>IndexOf(',')</code> over the int fields; the remainder is the text, which the app may split further. All-int schemas may <code>Split(',')</code> with a field-count check. Never <code>Split</code> a record whose last field is text; that cuts the text at its commas.</li>
     <li><b>Legacy detection</b> as in TB2: a first character <code>{</code> is old JSON, cold path only.</li>
     <li><b>Peer contract.</b> Every TS2 topic is a contract with an external application; a change ships on both sides in one release or not at all.</li>
-    <li><b>Nesting.</b> On the keyboard channel a TS2 payload travels inside a TB2 <code class="rec">m</code> record; the container's length prefix is what lets an unframed payload pass through untouched.</li>
+    <li><b>Nesting.</b> On the way to the world a TS2 payload travels inside a TB2 <code class="rec">m</code> record; the container's length prefix is what lets an unframed payload pass through untouched.</li>
   </ul>
 
   <h3>Choosing between TB2 and TS2</h3>
@@ -577,7 +573,7 @@ public static string FrameAck(char tag, int connectionId) =&gt;
 </section>
 
 <footer class="doc">
-  <p>Sources: <code>UdonMQTTManager.cs</code> (parser, limits, presence record), <code>UdonMQTTPlayerStats.cs</code>, <code>UdonMQTTFireworkButtonBox.cs</code>, <code>UdonMQTTProjectileSpawner.cs</code>, <code>UdonMQTTEditorDriver.cs</code>, bridge <code>KeyboardManager.cs</code> and <code>FramingGoldenVectorTests.cs</code>, bridge <code>docs/keyboard-ingress.md</code>. Colours follow the grammar legend in section 1; solid chips are TB2 records, dashed chips are TS2 records.</p>
+  <p>Sources: <code>UdonMQTTManager.cs</code> (parser, limits, presence record), <code>UdonMQTTPlayerStats.cs</code>, <code>UdonMQTTFireworkButtonBox.cs</code>, <code>UdonMQTTProjectileSpawner.cs</code>, <code>UdonMQTTEditorDriver.cs</code>, bridge <code>IngressManager.cs</code>, <code>MidiIngress.cs</code> and <code>FramingGoldenVectorTests.cs</code>. Colours follow the grammar legend in section 1; solid chips are TB2 records, dashed chips are TS2 records.</p>
 </footer>
 
 </main>

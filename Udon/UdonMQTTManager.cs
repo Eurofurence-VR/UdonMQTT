@@ -5,8 +5,7 @@ using VRC.SDKBase;
 using VRC.SDK3.Data;
 
 // UdonMQTT Manager: the modem between the world and the broker (log egress, TB2 records from the MIDI ingress).
-// Keyboard ingress (Input.inputString, read every frame) is compiled in only with the scripting define
-// UDONMQTT_KEYBOARD_INGRESS; without it nothing in this behaviour runs per frame.
+// Nothing in this behaviour runs per frame: MIDI events arrive as callbacks, a delayed event steps the keepalive.
 // Authorization: the whitelisted player(s) - or, with a UdonMQTT Security Manager assigned, the ONE player it
 // names as the active ingress - run the bridge; everyone else's manager stays idle. See README.md.
 [
@@ -18,18 +17,13 @@ public class UdonMQTTManager : UdonSharpBehaviour
     const int MAX_ACTIVE_CONNECTIONS = 256;
     const int MAX_USABLE_CONNECTIONS = 255;
     const float PING_INTERVAL_SECONDS = 10f;
-    // Wall-clock pong timeout. Frame counting is fps-dependent and the keyboard channel
-    // throughput is fps-tied, so this must stay time-based. Sized to cover the worst
-    // legal line (solo 4 KB record ~ 5476 typed chars at 400 chars/s ~ 13 s) plus slack;
-    // re-derive if MaxMessageSizeBytes or MaxCharsPerSecond change in the bridge.
+    // Pong timeout in game time (the keepalive sums Time.time steps). It leaves wide slack for a pong
+    // that waits behind a line, a MIDI query or a frame time hike.
     const float PONG_TIMEOUT_SECONDS = 15f;
     const string DATA_PREFIX = "[UdonMQTT]";
     const string LOG_PREFIX = "[UdonMQTTInfo]";
 
     // TB2 wire format limits (must match the bridge)
-#if UDONMQTT_KEYBOARD_INGRESS
-    const int MAX_B64_LINE = 10920;         // 4096-byte record framed + base64, rounded up
-#endif
     const int MAX_RECORDS_PER_LINE = 64;    // armor; bridge default is 16
     const int MAX_PAYLOAD_UNITS = 4096;     // payload length in UTF-16 code units
     const int MAX_KEY_UNITS = 256;          // connection key length bound
@@ -38,12 +32,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
     UdonSharpBehaviour[] connectionRequesters;
     string connectionKey = "";
     bool[] connectionIsMQTT;
-
-#if UDONMQTT_KEYBOARD_INGRESS
-    // TB2 decoder state (allocated once in _u_Initialize)
-    private int[] _b64Val;                  // 128-entry base64 LUT, -1 = skip (also filters stray keystrokes)
-    private char[] _decodeBuf;              // decoded container buffer (max 8190 chars for a MAX_B64_LINE line)
-#endif
 
     // TB2 observability. Public so editor tooling can read them; never serialized.
     [NonSerialized] public int _linesCorrupt = 0;       // lines dropped at decode or parse stage
@@ -119,18 +107,11 @@ public class UdonMQTTManager : UdonSharpBehaviour
     {
         return (whitelistedUsers != null && index >= 0 && index < whitelistedUsers.Length && whitelistedUsers[index] != null) ? whitelistedUsers[index] : "";
     }
-#if UDONMQTT_KEYBOARD_INGRESS
-    private string keyboardInput = ""; // Used to store keyboard input characters
-#endif
 
 #if UNITY_EDITOR
-    // Editor injection bridge (works via UdonBehaviour SetProgramVariable + SendCustomEvent).
-    // Two levels: _editorInjectedLine feeds a decoded container into the record parser,
-    // _editorInjectedB64 (keyboard builds) feeds a base64 line through the full decode+parse path.
+    // Editor injection bridge (works via UdonBehaviour SetProgramVariable + SendCustomEvent):
+    // _editorInjectedLine feeds a decoded container into the record parser.
     [NonSerialized] public string _editorInjectedLine;
-#if UDONMQTT_KEYBOARD_INGRESS
-    [NonSerialized] public string _editorInjectedB64;
-#endif
 
     [NonSerialized] public bool  editorOnline;
     [NonSerialized] public bool  editorAuthorized;
@@ -168,26 +149,11 @@ public class UdonMQTTManager : UdonSharpBehaviour
         }
     }
 
-#if UDONMQTT_KEYBOARD_INGRESS
-    // <summary>
-    // Injects a raw base64 line (full decode + parse path), then clears it.
-    // Exercises exactly what the keyboard channel would deliver, minus Input.inputString.
-    // </summary>
-    public void _u_EditorConsumeInjectedB64()
-    {
-        if (_editorInjectedB64 != null && _editorInjectedB64.Length != 0)
-        {
-            _u_Initialize();
-            _u_ProcessB64Line(_editorInjectedB64);
-            _editorInjectedB64 = "";
-        }
-    }
-#endif
 
 #endif
 
     // <summary>
-    // Allocates the connection tables (and in a keyboard build the base64 LUT and the decode buffer) exactly once.
+    // Allocates the connection tables exactly once.
     // Safe to call repeatedly; editor injection may run before Start() on an inactive object.
     // </summary>
     private void _u_Initialize()
@@ -196,30 +162,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
         {
             connectionRequesters = new UdonSharpBehaviour[MAX_ACTIVE_CONNECTIONS];
             connectionIsMQTT = new bool[MAX_ACTIVE_CONNECTIONS];
-
-#if UDONMQTT_KEYBOARD_INGRESS
-            _b64Val = new int[128];
-            for (int i = 0; i < 128; i++)
-            {
-                _b64Val[i] = -1;
-            }
-            for (int i = 0; i < 26; i++)
-            {
-                _b64Val[65 + i] = i;      // 'A'..'Z' -> 0..25
-                _b64Val[97 + i] = 26 + i; // 'a'..'z' -> 26..51
-            }
-            for (int i = 0; i < 10; i++)
-            {
-                _b64Val[48 + i] = 52 + i; // '0'..'9' -> 52..61
-            }
-            _b64Val[43] = 62; // '+'
-            _b64Val[47] = 63; // '/'
-            // '=' padding stays -1 and is skipped naturally.
-
-            // Sized from the line limit: MAX_B64_LINE chars decode to at most
-            // MAX_B64_LINE*6/8 bytes, and output chars never exceed input bytes.
-            _decodeBuf = new char[(MAX_B64_LINE * 6) / 8 + 2];
-#endif
         }
     }
 
@@ -274,9 +216,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
             awaitingPong = false;
             secondsSinceAwaitingPong = 0;
             connectionKey = "";
-#if UDONMQTT_KEYBOARD_INGRESS
-            keyboardInput = "";
-#endif
             for (int i = 0; i < MAX_USABLE_CONNECTIONS; i++)
             {
                 UdonSharpBehaviour requester = connectionRequesters[i];
@@ -434,34 +373,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
         }
     }
 
-#if UDONMQTT_KEYBOARD_INGRESS
-    // <summary>
-    // Decodes one typed base64 line into the TB2 container string and dispatches its records.
-    // Shared by the keyboard path and the editor base64 injection hook, so both run
-    // identical semantics. Oversized or undecodable lines are dropped and counted.
-    // </summary>
-    private void _u_ProcessB64Line(string b64Line)
-    {
-        if (b64Line.Length <= MAX_B64_LINE)
-        {
-            string decoded = _u_DecodeLine(b64Line);
-            if (decoded.Length != 0)
-            {
-                _u_DispatchLine(decoded);
-            }
-            else
-            {
-                _linesCorrupt++;
-                Debug.Log(DATA_PREFIX + " BADLINE d");
-            }
-        }
-        else
-        {
-            _linesCorrupt++;
-            Debug.Log(DATA_PREFIX + " BADLINE l");
-        }
-    }
-#endif
 
     // <summary>
     // Feeds one decoded TB2 container from another ingress channel (UdonMQTTMidiIngress) into the record
@@ -474,113 +385,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
         _u_DispatchLine(container);
     }
 
-#if UDONMQTT_KEYBOARD_INGRESS
-    // <summary>
-    // Streaming base64 + UTF-8 decoder: base64 chars fold into a 6-bit accumulator, each
-    // completed byte folds through UTF-8 sequence state, completed code points are written
-    // to the preallocated char buffer. One pass, no intermediate strings, one allocation.
-    // Non-base64 chars are skipped (stray keystrokes are filtered for free via the LUT).
-    // Invalid UTF-8 (bad lead/continuation bytes, surrogate-range or out-of-range code
-    // points) is dropped without emitting, so a corrupt line can never hand invalid
-    // UTF-16 to consumers — the record length check downstream then fails the line safe.
-    // </summary>
-    private string _u_DecodeLine(string b64Line)
-    {
-        int acc = 0;      // base64 bit accumulator
-        int accBits = 0;  // bits currently in acc
-        int need = 0;     // outstanding UTF-8 continuation bytes
-        int cp = 0;       // code point under construction
-        int outLen = 0;
-        int inLen = b64Line.Length;
-
-        for (int i = 0; i < inLen; i++)
-        {
-            int ci = (int)b64Line[i];
-            if (ci < 128)
-            {
-                int v = _b64Val[ci];
-                if (v >= 0)
-                {
-                    acc = (acc << 6) | v;
-                    accBits += 6;
-                    if (accBits >= 8)
-                    {
-                        accBits -= 8;
-                        int b = (acc >> accBits) & 0xFF;
-
-                        if (need == 0)
-                        {
-                            // Note: overlong UTF-8 encodings are accepted (not length-checked
-                            // per sequence class). Harmless: framing is positional, payloads
-                            // may legally contain any char, and the bridge only ever emits
-                            // canonical UTF-8 — overlongs can only appear under wire corruption.
-                            if (b < 0x80)
-                            {
-                                _decodeBuf[outLen] = (char)b;
-                                outLen++;
-                            }
-                            else if (b >= 0xC0 && b < 0xE0)
-                            {
-                                cp = b & 0x1F;
-                                need = 1;
-                            }
-                            else if (b >= 0xE0 && b < 0xF0)
-                            {
-                                cp = b & 0x0F;
-                                need = 2;
-                            }
-                            else if (b >= 0xF0 && b < 0xF8)
-                            {
-                                cp = b & 0x07;
-                                need = 3;
-                            }
-                            // invalid lead byte: dropped
-                        }
-                        else
-                        {
-                            if (b >= 0x80 && b < 0xC0)
-                            {
-                                cp = (cp << 6) | (b & 0x3F);
-                                need--;
-                                if (need == 0)
-                                {
-                                    if (cp >= 0x10000 && cp <= 0x10FFFF)
-                                    {
-                                        int t = cp - 0x10000;
-                                        _decodeBuf[outLen] = (char)(0xD800 + (t >> 10));
-                                        outLen++;
-                                        _decodeBuf[outLen] = (char)(0xDC00 + (t & 0x3FF));
-                                        outLen++;
-                                    }
-                                    else if (cp < 0xD800)
-                                    {
-                                        _decodeBuf[outLen] = (char)cp;
-                                        outLen++;
-                                    }
-                                    else if (cp >= 0xE000 && cp < 0x10000)
-                                    {
-                                        _decodeBuf[outLen] = (char)cp;
-                                        outLen++;
-                                    }
-                                    // surrogate-range or > 0x10FFFF: dropped
-                                }
-                            }
-                            else
-                            {
-                                // Broken sequence: drop it, including the current byte (a
-                                // lenient decoder would reprocess it as a new lead byte).
-                                // Corruption-only; the record gates fail the line either way.
-                                need = 0;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        return new string(_decodeBuf, 0, outLen);
-    }
-#endif
 
     // <summary>
     // Walks the TB2 container and dispatches each record:
@@ -719,7 +523,7 @@ public class UdonMQTTManager : UdonSharpBehaviour
 
     // <summary>
     // Ping/pong keepalive: pings the helper every PING_INTERVAL_SECONDS and marks the connection lost when no
-    // pong arrives within PONG_TIMEOUT_SECONDS. Stepped by _u_KeepaliveTick, or by Update in a keyboard build.
+    // pong arrives within PONG_TIMEOUT_SECONDS. Stepped by _u_KeepaliveTick.
     // </summary>
     private void _u_Keepalive(float deltaSeconds)
     {
@@ -755,41 +559,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
         }
     }
 
-#if UDONMQTT_KEYBOARD_INGRESS
-    // <summary>
-    // Keepalive, and base64-encoded TB2 container lines arriving character-by-character via the
-    // keyboard input stream. Runs every rendered frame — Input.inputString is a one-frame snapshot,
-    // any slower cadence silently drops characters. The bridge terminates lines with '|' (a plain
-    // text char, so no Enter presses ever reach VRChat); '|' is the only terminator.
-    // </summary>
-    void Update()
-    {
-        _u_Keepalive(Time.deltaTime);
-        if (authorized) {
-            foreach (char c in Input.inputString)
-            {
-                // '|' is the bridge's line delimiter: printable ASCII outside the base64
-                // alphabet with no key/UI meaning in VRChat — unlike Enter it can never
-                // submit anything even if a text field has focus. It is the ONLY
-                // terminator; stray '\n'/'\r' (human Enter) are non-base64 chars and get
-                // skipped by the decoder LUT like any other stray keystroke.
-                if (c == '|')
-                {
-                    if (keyboardInput.Length != 0)
-                    {
-                        if (debugMode) Debug.Log("Keyboard Debug (coded): " + keyboardInput);
-                        _u_ProcessB64Line(keyboardInput);
-                        keyboardInput = "";
-                    }
-                }
-                else
-                {
-                    keyboardInput += c;
-                }
-            }
-        }
-    }
-#else
     const float KEEPALIVE_TICK_SECONDS = 0.5f;
     private float _lastKeepaliveTime = -1f;
 
@@ -801,7 +570,8 @@ public class UdonMQTTManager : UdonSharpBehaviour
     // <summary>
     // Steps the keepalive twice a second. Delayed events cannot be cancelled, so a loop that finds another
     // one stepped less than half a tick ago ends itself (a second OnEnable can start a second loop while
-    // the first is still pending). Time.time advances like the summed Time.deltaTime of a keyboard build.
+    // the first is still pending). Time.time advances by at most Time.maximumDeltaTime per frame, so a long
+    // hitch counts as a short step.
     // </summary>
     public void _u_KeepaliveTick()
     {
@@ -812,7 +582,6 @@ public class UdonMQTTManager : UdonSharpBehaviour
         _u_Keepalive(delta);
         SendCustomEventDelayedSeconds(nameof(_u_KeepaliveTick), KEEPALIVE_TICK_SECONDS);
     }
-#endif
 
     // <summary>
     // Publish data to a topic.
