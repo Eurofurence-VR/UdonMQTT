@@ -2,6 +2,8 @@
 
 MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world -- commands leave via the Unity log file, messages arrive via keyboard stream or MIDI -- with a full in-Editor driver for testing without leaving Unity.
 
+**Requirements:** Unity 2022.3 or Unity 6 (tested with 6000.0.67f1), `com.vrchat.worlds` 3.8.1 or newer (tested with 3.11.0-beta.1), and UdonMQTT-Bridge 1.6 or newer as the helper app (see [Compatibility](#compatibility)).
+
 ---
 
 ## Architecture
@@ -26,7 +28,7 @@ The helper app must be running on the same machine as VRChat.
 
 | Component | Description |
 |---|---|
-| `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), reads keyboard-streamed JSON (ingress), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
+| `UdonMQTTManager` (Udon) | Core runtime. Writes commands to the Unity log (egress), reads TB2 lines from the keyboard stream (ingress), handles ping/pong keepalive, and dispatches messages to subscriber scripts. |
 | `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client. Connects to a real broker during Play Mode, intercepts `[UdonMQTT]` log lines, and sends responses directly into `UdonMQTTManager` -- no helper app needed for testing. |
 | `UdonMQTT Manager.prefab` | Pre-configured prefab with `UdonMQTTManager` ready to drop into a scene. Since 2.5 its child `MIDI Ingress` carries the MIDI receiver. |
 | `UdonMQTTMidiIngress` (Udon, 2.5) | Receives TB2 lines over MIDI (with a VRC Midi Listener on the same object), checks every frame, acknowledges it in the log and feeds complete lines to `UdonMQTTManager._u_IngestContainer`. Only the active ingress client listens. |
@@ -52,6 +54,18 @@ Drop **UdonMQTT Manager.prefab** into your scene. Configure the inspector:
 ### 2. Run the helper app
 
 The helper app must be configured with the same `managerWorldId` and MQTT broker credentials, and must be running on the same machine as VRChat.
+
+#### Compatibility
+
+World package and helper app change their log format together, so a world needs a matching UdonMQTT-Bridge:
+
+| UdonMQTT (world) | UdonMQTT-Bridge |
+|---|---|
+| 2.6 | 1.6 or newer. Reads the escaped-text log arguments and answers the MIDI queries of 2.6. |
+| 2.5 | 1.4 or 1.5 (MIDI ingress). Recovery after a quick helper restart needs 2.5.1 with 1.5. |
+| 2.0 - 2.4 | 1.0 - 1.5, keyboard ingress (on 1.4 and 1.5 `IngressMode` `keyboard`). |
+
+UdonMQTT-Bridge 1.6 does not read the base64 log arguments of worlds before 2.6, and older bridges do not read the escaped text of 2.6.
 
 ### 3. Authorization
 
@@ -81,7 +95,7 @@ Panels talk to it through its `_u_` API: `_u_CanLocalManage()`, `_u_LocalRole()`
 
 Faster than the keyboard channel (one frame of up to 147 bytes per rendered frame: about 2.7 KB/s at 20 fps, 13-17 KB/s unlocked, against about 600 B/s of the keyboard budget). Nothing to do in a world that uses the Manager prefab: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager.
 
-UdonMQTT-Bridge 1.5 sends over MIDI by default (`IngressMode` `midi`, `MidiDeviceName` `UdonMQTT`); with 1.4 set `IngressMode` to `midi`. On the bridge machine:
+UdonMQTT-Bridge sends over MIDI by default (`IngressMode` `midi`, `MidiDeviceName` `UdonMQTT`); this package needs Bridge 1.6 or newer ([Compatibility](#compatibility)). On the bridge machine:
 
 1. Install [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html). On its **Setup** tab type `UdonMQTT` as the new port name (1) and click **+** (2); the port appears in the list (3).
 
@@ -118,7 +132,7 @@ Configure host, port, TLS, and credentials in the settings window. Settings are 
 | **Connection Flap** | Repeatedly force-drops and reconnects to stress-test reconnect handling in your subscriber scripts. Configurable drop count and connected duration. |
 | **Message Blackhole** | Silently discards all incoming MQTT messages before they reach Udon, without disconnecting. Useful for testing stale-state handling. |
 | **Ping Timeout Simulation** | Suppresses the editor's PING response so Udon never receives the session key. Simulates an unresponsive helper app or bridge timeout. |
-| **Manual JSON Send** | Sends raw JSON directly into `UdonMQTTManager`, bypassing MQTT entirely. Quick-fill buttons for `msg`, `key`, `sub-ok`, and `unsub-ok` message types. |
+| **Manual Container Inject** | Injects a TB2 container (records such as `m<id>,<len>:<payload>;`) directly into `UdonMQTTManager`, bypassing MQTT entirely; "Treat as base64 line" runs the full keyboard decode path instead. Quick-fill buttons for `msg`, `key`, `sub-ok`, `unsub-ok` and a 16-record batch, plus an inject to one subscription ID. |
 | **Test Publish** | Publishes a message to any topic from the editor. "Publish (no connection)" sends directly into Udon without going through the broker. |
 | **Active Subscriptions** | Live view of all topic filters and their connection IDs. |
 
@@ -203,21 +217,21 @@ All log lines start with `[UdonMQTT]`. `<key>` is the connection key from the he
 
 Topics and payloads are written as text, one log byte per byte of plain text. Escapes keep every argument free of spaces, control characters and anything a reader could take for a line break (Unicode's mandatory breaks LF, VT, FF, CR, NEL, LS and PS), so one log line is always one command: `\\` backslash, `\s` space, `\n` `\r` `\t`, `\xHH` the other C0 controls, DEL and the C1 controls, `\u2028` `\u2029` the line and paragraph separators, `\e` an empty argument. Printable characters, Unicode included, stay as they are (VRChat writes its log as UTF-8). Example: `[UdonMQTT] k7q2-ab12cd34 PUB udonmqtt/lamp/state on\s(dimmed)`.
 
-### Inbound messages (helper -> Udon, via keyboard stream)
+An idle world writes one `PING` about every 10 s, plus one `MACK` per pong when the helper answers over MIDI: about 0.7 KB of log a minute.
 
-Each message is a base64-encoded JSON object terminated by a newline character, typed into the VRChat window.
+### Inbound records (helper -> Udon, via keyboard stream)
 
-| `T` field | Other fields | Meaning |
-|---|---|---|
-| `"k"` | `d`: session key | Session key / PING response. Triggers online state. |
-| `"s"` | `i`: slot id, `d`: topic | Subscribe confirmed. |
-| `"r"` | `i`: slot id, `d`: topic | Resubscribe confirmed. |
-| `"u"` | `i`: slot id | Unsubscribe confirmed. |
-| `"m"` | `i`: slot id, `d`: payload | Message received on topic subscribed to slot `i`. |
+Each line is the base64 of a UTF-8 TB2 container, ended by `|`. The terminator is printable and outside the base64 alphabet, so it can never submit VRChat UI. A container is TB2 records back to back, for example `m88,11:hello world;m3,2:up;s7;`.
 
-The manager validates the session key on all commands except `"k"`. Up to 255 simultaneous slots are supported.
+| Record | Meaning |
+|---|---|
+| `k<len>:<key>;` | Connection key / PING response. Triggers online state; always sent on its own line. |
+| `s<id>;` | Subscribe on slot `id` confirmed. |
+| `r<id>;` | Resubscribe on slot `id` confirmed. |
+| `u<id>;` | Unsubscribe on slot `id` confirmed. |
+| `m<id>,<len>:<payload>;` | Message for the topic subscribed on slot `id`. `len` counts UTF-16 units (0..4096); the length, not a separator, delimits the payload. |
 
-(Since 2.0 the keyboard channel carries TB2 records instead of JSON; the authoritative wire reference is `Documentation~/TB2-Wire-Protocol.html`.)
+Slots are 0..254; a line carries at most 64 records. The authoritative wire reference is `Documentation~/TB2-Wire-Protocol.html`.
 
 ### Inbound frames (helper -> Udon, via MIDI, 2.5)
 
@@ -235,6 +249,10 @@ The MIDI channel carries the same TB2 lines as UTF-8 bytes (no base64). A line i
 ---
 
 ## Changes
+
+### 2.6.1
+
+- Documentation: requirements (tested with Unity 6000.0.67f1 and `com.vrchat.worlds` 3.11.0-beta.1) and a compatibility table: 2.6 needs UdonMQTT-Bridge 1.6, and 1.6 needs 2.6. The keyboard ingress reference describes the TB2 records instead of the JSON of 1.x; the editor driver's Manual Container Inject; the log volume of an idle world. No change in behaviour.
 
 ### 2.6.0
 

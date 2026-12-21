@@ -1,6 +1,6 @@
 {
   "name": "de.ott-labs.udonmqtt",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "displayName": "UdonMQTT",
   "description": "MQTT integration for VRChat worlds via UdonSharp. Includes an in-Editor MQTT client for live testing and an UdonSharp runtime manager for in-world MQTT connectivity, with keyboard and MIDI ingress.",
   "unity": "2022.3",
@@ -12,5 +12,5 @@
   "vpmDependencies": {
     "com.vrchat.worlds": ">=3.8.1"
   },
-  "url": "https://s3.ott-labs.de/ott-labs/de.ott-labs.udonmqtt/2.6.0/de.ott-labs.udonmqtt-2.6.0.zip"
+  "url": "https://s3.ott-labs.de/ott-labs/de.ott-labs.udonmqtt/2.6.1/de.ott-labs.udonmqtt-2.6.1.zip"
 }
