@@ -2,7 +2,7 @@
 
 MQTT integration for VRChat worlds via UdonSharp. Bridges a real MQTT broker into a VRChat world -- commands leave via the Unity log file, messages arrive over MIDI -- with a full in-Editor driver for testing without leaving Unity.
 
-**Requirements:** Unity 2022.3 or Unity 6 (tested with 6000.0.67f1), `com.vrchat.worlds` 3.8.1 or newer (tested with 3.11.0-beta.1), and UdonMQTT-Bridge 1.6 or newer as the helper app (see [Compatibility](#compatibility)).
+**Requirements:** Unity 2022.3 or Unity 6 (tested with 6000.0.67f1), `com.vrchat.worlds` 3.8.1 or newer (tested with 3.11.0-beta.1), and UdonMQTT-Bridge as the helper app.
 
 ---
 
@@ -55,17 +55,6 @@ Drop **UdonMQTT Manager.prefab** into your scene. Configure the inspector:
 
 The helper app must be configured with the same `managerWorldId` and MQTT broker credentials, and must be running on the same machine as VRChat.
 
-#### Compatibility
-
-World package and helper app change their log format together, so a world needs a matching UdonMQTT-Bridge:
-
-| UdonMQTT (world) | UdonMQTT-Bridge |
-|---|---|
-| 2.6 and newer | 1.6 or newer. Reads the escaped-text log arguments and answers the MIDI queries of 2.6. |
-| 2.5 | 1.4 or 1.5 (MIDI ingress). Recovery after a quick helper restart needs 2.5.1 with 1.5. |
-| before 2.5 | 1.0 - 1.5 |
-
-UdonMQTT-Bridge 1.6 and newer do not read the base64 log arguments of worlds before 2.6, and older bridges do not read the escaped text of 2.6 and newer.
 
 ### 3. Authorization
 
@@ -95,7 +84,7 @@ Panels talk to it through its `_u_` API: `_u_CanLocalManage()`, `_u_LocalRole()`
 
 One frame of up to 147 bytes per rendered frame: about 2.7 KB/s at 20 fps, 13-17 KB/s unlocked. Nothing to do in a world that uses the Manager prefab: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager.
 
-UdonMQTT-Bridge sends to the MIDI port `UdonMQTT` by default (`MidiDeviceName`); this package needs Bridge 1.6 or newer ([Compatibility](#compatibility)). On the bridge machine:
+UdonMQTT-Bridge sends to the MIDI port `UdonMQTT` by default (`MidiDeviceName`). On the bridge machine:
 
 1. Install [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html). On its **Setup** tab type `UdonMQTT` as the new port name (1) and click **+** (2); the port appears in the list (3).
 
