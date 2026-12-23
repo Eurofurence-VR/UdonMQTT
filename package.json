@@ -1,10 +1,11 @@
 {
   "name": "de.ott-labs.udonmqtt",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "displayName": "UdonMQTT",
   "description": "MQTT integration for VRChat worlds via UdonSharp. Includes an in-Editor MQTT client for live testing and an UdonSharp runtime manager for in-world MQTT connectivity, with MIDI ingress.",
   "unity": "2022.3",
   "license": "MIT",
+  "documentationUrl": "https://github.com/Eurofurence-VR/UdonMQTT/blob/main/Documentation~/Setup%20Guide.md",
   "author": {
     "name": "OT&T Labs",
     "url": "https://ott-labs.de"
@@ -12,5 +13,12 @@
   "vpmDependencies": {
     "com.vrchat.worlds": ">=3.8.1"
   },
-  "url": "https://s3.ott-labs.de/ott-labs/de.ott-labs.udonmqtt/2.8.0/de.ott-labs.udonmqtt-2.8.0.zip"
+  "samples": [
+    {
+      "displayName": "UdonMQTT Demo",
+      "description": "A small room with the UdonMQTT Manager, the Security Manager, the example button, the example lamp bank and a board that shows the state of the link. See Documentation~/Setup Guide.md.",
+      "path": "Samples~/UdonMQTT Demo"
+    }
+  ],
+  "url": "https://s3.ott-labs.de/eurofurence-vr/de.ott-labs.udonmqtt/2.9.0/de.ott-labs.udonmqtt-2.9.0.zip"
 }

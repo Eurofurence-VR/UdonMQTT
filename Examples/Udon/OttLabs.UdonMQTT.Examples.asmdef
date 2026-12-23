@@ -6,7 +6,8 @@
         "VRC.SDK3",
         "VRC.SDKBase",
         "VRC.Udon.Serialization.OdinSerializer",
-        "OttLabs.UdonMQTT"
+        "OttLabs.UdonMQTT",
+        "Unity.TextMeshPro"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

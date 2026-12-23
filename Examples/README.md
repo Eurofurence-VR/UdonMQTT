@@ -1,6 +1,7 @@
 # UdonMQTT Examples
 
-Two prefabs that between them show the whole consumer API. Drag either into a
+Two prefabs that between them show the whole consumer API, and a script that
+shows the state of the link. Drag either prefab into a
 scene next to a configured **UdonMQTT Manager**, assign the manager in the
 inspector, and press Play.
 
@@ -92,6 +93,16 @@ rate. It stops on any of
 
 Note that `_u_HelperReconnected` only fires after a connection was lost and came
 back, never on a first connect, so it cannot rescue a client that never got one.
+
+## UdonMQTTExampleStatus
+
+A script without a prefab: it writes one line on a TextMeshPro text, "This
+client is not the bridge", "This client is the bridge, waiting for
+UdonMQTT-Bridge" or "Bridge connected", and below it the number of lines
+received over MIDI. Give it the manager, optionally the manager's child
+**MIDI Ingress**, and the text. It only reads `IsAuthorized` and `Online` of the
+manager once a second, so it needs no topic and no slot, and every player sees
+their own state. The demo scene has it on its board.
 
 ---
 

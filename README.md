@@ -35,11 +35,14 @@ Nothing of UdonMQTT runs per frame: MIDI events arrive as callbacks, and a delay
 | `UdonMQTTMidiIngress` (Udon) | Receives the MIDI frames (with a VRC Midi Listener on the same object), acknowledges each frame in the log and hands complete lines to the manager. Only the active ingress client listens. |
 | `UdonMQTT Security Manager.prefab` / `UdonMQTTSecurityManager` (Udon) | Optional. Picks the ONE client that runs the bridge and lets the instance owner (and, if enabled, whitelisted masters) change that in-world. See [Security manager](#5-security-manager-optional) and `Documentation~/SECURITY.md`. |
 | `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client for Play Mode. See [In-Editor testing](#in-editor-testing). |
-| `Examples/` | Two prefabs that show the consumer API: a button that publishes, a lamp bank that subscribes. See `Examples/README.md`. |
+| `Examples/` | A button that publishes and a lamp bank that subscribes, as prefabs, and a script that shows the state of the link. See `Examples/README.md`. |
+| `Samples~/UdonMQTT Demo` | A finished scene with all of the above. Import it under **Window > Package Manager > UdonMQTT > Samples**. |
 
 ---
 
 ## Setup
+
+The [setup guide](Documentation~/Setup%20Guide.md) goes through these steps with pictures, from an empty world to a lamp that is switched over MQTT.
 
 ### 1. Place the manager
 
@@ -234,6 +237,11 @@ VRChat's PortMidi adapter reads at most 128 events per rendered frame and overru
 ---
 
 ## Changes
+
+### 2.9.0
+
+- Setup guide with pictures (`Documentation~/Setup Guide.md`) and a demo scene (Package Manager > UdonMQTT > Samples).
+- New example `UdonMQTTExampleStatus`: writes on a text whether this client is the bridge and whether UdonMQTT-Bridge is connected.
 
 ### 2.8.0
 
