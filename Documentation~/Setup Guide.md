@@ -16,7 +16,7 @@ UdonMQTT connects a VRChat world to an MQTT broker. This guide goes from an empt
 
 ## 1. Install the package
 
-Open https://eurofurence-vr.github.io/vpm/ and click **Add to VRChat Creator Companion** (1). Then add **UdonMQTT** to your project in VCC. You need the installer of UdonMQTT-Bridge (2) for step 6; UdonMQTT-VRPhone (3) belongs to the [VR Phone](https://github.com/Eurofurence-VR/VR-Phone-World-Edition/blob/main/Documentation~/Setup%20Guide.md).
+Open https://eurofurence-vr.github.io/vpm/ and click **Add to VRChat Creator Companion** (1). VCC shows the repository: confirm with **I Understand, Add Repository**. Then open your world project with **Manage Project** and click **+** beside **UdonMQTT**. You need the installer of UdonMQTT-Bridge (2) for step 6; UdonMQTT-VRPhone (3) belongs to the [VR Phone](https://github.com/Eurofurence-VR/VR-Phone-World-Edition/blob/main/Documentation~/Setup%20Guide.md).
 
 <img src="images/listing-page.png" width="480" alt="The download page">
 

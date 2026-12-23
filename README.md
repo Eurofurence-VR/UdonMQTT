@@ -2,11 +2,115 @@
 
 MQTT for VRChat worlds, written in UdonSharp. A helper app on the same PC as VRChat, [UdonMQTT-Bridge](https://github.com/Eurofurence-VR/UdonMQTT-Bridge), connects the world to a real MQTT broker: the world's commands leave through the VRChat log file, and messages come back in over a virtual MIDI port. An in-Editor driver connects Play Mode to the broker directly, so worlds can be tested without leaving Unity.
 
+![The demo scene: a board with the state of the link, a button and four lamps](Documentation~/images/mqtt-scene-playing.png)
+
+**Contents:** [Installation](#installation) · [How it works](#how-it-works) · [Components](#components) · [Configuration](#configuration) · [Using it in your scripts](#using-udonmqtt-in-your-scripts) · [In-Editor testing](#in-editor-testing) · [Protocol reference](#protocol-reference) · [Changes](#changes)
+
 **Requirements**
 
 - Unity 2022.3 or Unity 6 (tested with 6000.0.67f1)
 - `com.vrchat.worlds` 3.8.1 or newer (tested with 3.11.0-beta.1)
 - [UdonMQTT-Bridge](https://github.com/Eurofurence-VR/UdonMQTT-Bridge) on the PC of the bridge account, with an MQTT broker
+
+---
+
+## Installation
+
+From an empty world project to a lamp that is switched over MQTT. Steps 1 to 3 need only Unity and an MQTT broker, for example [Mosquitto](https://mosquitto.org/download/) on your own PC; steps 4 and 5 connect the world in VRChat.
+
+The [setup guide](Documentation~/Setup%20Guide.md) goes the same way in more detail, with the security manager, the finished demo scene and [help when it does not work](Documentation~/Setup%20Guide.md#when-it-does-not-work).
+
+### 1. Add the package to your project
+
+1. Open **https://eurofurence-vr.github.io/vpm/** and click **Add to VRChat Creator Companion** (1). VCC opens and shows the repository: confirm with **I Understand, Add Repository**. In ALCOM, add the address below the button by hand.
+
+   <img src="Documentation~/images/listing-add.png" width="480" alt="The download page: Add to VRChat Creator Companion">
+
+2. In VCC, open your world project with **Manage Project** and click **+** beside **UdonMQTT**.
+3. In Unity, choose **Window > TextMeshPro > Import TMP Essential Resources** and click **Import**. Every project needs this once; without it texts stay invisible, and Unity 6 shows red errors.
+
+### 2. Place the manager
+
+In the Project window open **Packages > UdonMQTT > Prefabs** and drag **UdonMQTT Manager** into the scene.
+
+![The prefabs in the Project window](Documentation~/images/mqtt-folder.png)
+
+Select it and fill in:
+
+<img src="Documentation~/images/mqtt-manager.png" width="480" alt="Inspector of the UdonMQTT Manager">
+
+| | Field | What to enter |
+|---|---|---|
+| 1 | Manager World Id | A name for this world, without spaces or `/`. |
+| 2 | Whitelisted Users | The VRChat display name of the account that runs UdonMQTT-Bridge, exactly as VRChat shows it. For everybody else the manager stays off. |
+| 3 | Security Manager | May stay empty. See [Security manager](#security-manager-optional). |
+
+### 3. Test it in the editor
+
+In Play Mode the editor talks to the broker itself. You need neither VRChat nor UdonMQTT-Bridge for this.
+
+1. Drag **MQTT Example Lamp Bank** from **Packages > UdonMQTT > Examples > Prefabs** into the scene and assign the **UdonMQTT Manager** (1).
+
+   <img src="Documentation~/images/mqtt-lamps.png" width="480" alt="Inspector of the example lamp bank">
+
+2. Open **VRChat SDK > ClientSim** and set **Local Player Name** (1) to the name you entered as whitelisted user. Any other test player is not the bridge, and nothing is sent.
+
+   <img src="Documentation~/images/clientsim-settings.png" width="480" alt="ClientSim settings">
+
+3. Open **OTT Labs > UdonMQTT > Editor MQTT Settings**, enter the broker (1) and, if it wants one, the login (2). Click **Save** and press **Play**. The window shows **Connected**, and within about ten seconds the lamp bank appears under **Active Subscriptions** (5).
+
+   <img src="Documentation~/images/mqtt-settings-playing.png" width="480" alt="Editor MQTT settings in Play Mode">
+
+4. Enter the topic and the payload (3) and click **Publish** (4). The lamps change:
+
+   | Topic | Payload |
+   |---|---|
+   | `udonmqtt/examples/lamps` | `l0,1;c0,0,255,64;l1,1;c1,255,32,0;l2,0;l3,1;` |
+
+   ![The example lamps after the message](Documentation~/images/mqtt-examples-playing.png)
+
+### 4. Set up the PC of the bridge account
+
+This is the Windows PC where the whitelisted account plays VRChat.
+
+1. Install [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html). Enter `UdonMQTT` as the port name (1) and click **+** (2).
+
+   <img src="Documentation~/images/loopmidi-port.png" width="480" alt="loopMIDI: the UdonMQTT port">
+
+2. On the **Advanced** tab switch **Feedback-Detection** off. Otherwise loopMIDI mutes the port as soon as there is traffic.
+
+   <img src="Documentation~/images/loopmidi-feedback-off.png" width="480" alt="loopMIDI: feedback detection off">
+
+3. Download the installer of **UdonMQTT-Bridge** from the [page of step 1](https://eurofurence-vr.github.io/vpm/) and run it. It tells you if the .NET 8 Desktop Runtime is missing.
+4. Open the **Settings** tab of UdonMQTT-Bridge, fill in the fields, click **Save** (4) and then **Start**.
+
+   <img src="Documentation~/images/bridge-settings.png" width="620" alt="UdonMQTT-Bridge settings">
+
+   | | Field | What to enter |
+   |---|---|---|
+   | 1 | Broker Address, Port, Username, Password | Your broker. **Test Connection** checks it. |
+   | 2 | Base Topic | `udonmqtt`. The world can only use topics that start with it. |
+   | 3 | MIDI Port | `UdonMQTT`, the port of loopMIDI. |
+
+### 5. Join the world
+
+1. Upload the world with the VRChat SDK.
+2. Give VRChat the launch option `--midi=UdonMQTT`. In Steam: right-click **VRChat**, **Properties > General > Launch Options**.
+3. Start VRChat and join the world with the bridge account. All four lamps on the **Status** tab of UdonMQTT-Bridge turn green:
+
+   <img src="Documentation~/images/bridge-status.png" width="620" alt="UdonMQTT-Bridge status">
+
+The message of step 3, sent from any MQTT client, now switches the lamps in VRChat:
+
+```
+mosquitto_pub -h 127.0.0.1 -t udonmqtt/examples/lamps -m "l0,1;c0,0,255,64;l1,1;c1,255,32,0;l2,0;l3,1;"
+```
+
+### What next
+
+- [Use UdonMQTT in your own scripts](#using-udonmqtt-in-your-scripts), with the [examples](Examples/README.md) as a pattern
+- Several possible bridge accounts, or changing the bridge in the world: [Security manager](#security-manager-optional)
+- A telephone in the world: [VR Phone World Edition](https://github.com/Eurofurence-VR/VR-Phone-World-Edition)
 
 ---
 
@@ -24,7 +128,7 @@ Udon cannot open network connections, so UdonMQTT uses two channels VRChat alrea
 - **Ingress (broker -> world):** the Bridge sends subscription acks and MQTT messages as TB2 records in MIDI frames (Note On / Note Off / Control Change) to a virtual MIDI port. VRChat, started with `--midi=<port>`, hands them to `UdonMQTTMidiIngress`, which checks and reassembles them for the manager.
 - **Session:** the manager logs a `PING` about every 10 s, and the Bridge answers with a connection key that every command must carry. No answer within 15 s means the connection is lost; when the Bridge comes back or restarts, every subscriber gets `_u_HelperReconnected` and subscribes again.
 
-Nothing of UdonMQTT runs per frame: MIDI events arrive as callbacks, and a delayed event steps the keepalive twice a second. Only one client in an instance runs the Bridge: a whitelisted player's (see [Who runs the bridge](#4-who-runs-the-bridge)).
+Nothing of UdonMQTT runs per frame: MIDI events arrive as callbacks, and a delayed event steps the keepalive twice a second. Only one client in an instance runs the Bridge: a whitelisted player's (see [Who runs the bridge](#who-runs-the-bridge)).
 
 ## Components
 
@@ -33,34 +137,32 @@ Nothing of UdonMQTT runs per frame: MIDI events arrive as callbacks, and a delay
 | `UdonMQTT Manager.prefab` | The manager, ready to drop into a scene. Its child `MIDI Ingress` holds the MIDI receiver. |
 | `UdonMQTTManager` (Udon) | Writes commands to the log, parses the TB2 records of the ingress, runs the keepalive, and dispatches messages to the subscribing scripts. |
 | `UdonMQTTMidiIngress` (Udon) | Receives the MIDI frames (with a VRC Midi Listener on the same object), acknowledges each frame in the log and hands complete lines to the manager. Only the active ingress client listens. |
-| `UdonMQTT Security Manager.prefab` / `UdonMQTTSecurityManager` (Udon) | Optional. Picks the ONE client that runs the bridge and lets the instance owner (and, if enabled, whitelisted masters) change that in-world. See [Security manager](#5-security-manager-optional) and `Documentation~/SECURITY.md`. |
+| `UdonMQTT Security Manager.prefab` / `UdonMQTTSecurityManager` (Udon) | Optional. Picks the ONE client that runs the bridge and lets the instance owner (and, if enabled, whitelisted masters) change that in-world. See [Security manager](#security-manager-optional) and `Documentation~/SECURITY.md`. |
 | `UdonMQTTEditorDriver` (Editor) | In-Editor MQTT client for Play Mode. See [In-Editor testing](#in-editor-testing). |
 | `Examples/` | A button that publishes and a lamp bank that subscribes, as prefabs, and a script that shows the state of the link. See `Examples/README.md`. |
 | `Samples~/UdonMQTT Demo` | A finished scene with all of the above. Import it under **Window > Package Manager > UdonMQTT > Samples**. |
 
 ---
 
-## Setup
+## Configuration
 
-The [setup guide](Documentation~/Setup%20Guide.md) goes through these steps with pictures, from an empty world to a lamp that is switched over MQTT.
+### Manager
 
-### 1. Place the manager
-
-Drop **UdonMQTT Manager.prefab** into the scene and set its inspector fields:
+The inspector fields of **UdonMQTT Manager.prefab**:
 
 | Field | Description |
 |---|---|
 | `whitelistedUsers` | VRChat display names of the accounts that may run the bridge. Names are compared trimmed, with "." and U+2024 treated as equal. The package ships no names. |
-| `securityManager` | Optional: the `UdonMQTTSecurityManager` of the scene (step 5). |
+| `securityManager` | Optional: the `UdonMQTTSecurityManager` of the scene, see [Security manager](#security-manager-optional). |
 | `managerTopicPrefix` | First part of the [presence topic](#presence-topic). Default `udonmqtt/manager`. It must lie under the Bridge's `BaseTopic`, or the Bridge drops the presence messages. |
 | `managerWorldId` | Second part of the presence topic and the `managerWorldId` field of its payload: a name for this world or deployment (e.g. `ef2026`), so that presence consumers can tell worlds apart on one broker. Only the world uses it; the Bridge has no setting for it. No spaces or `/`. |
 | `debugMode` | Verbose logging. |
 
-### 2. Set up the Bridge
+### Bridge
 
-Install and configure [UdonMQTT-Bridge](https://github.com/Eurofurence-VR/UdonMQTT-Bridge) on the PC where the bridge account plays VRChat; its README covers the broker settings, the virtual MIDI port and starting VRChat with `--midi=<port>`. For the world, one of its settings matters: `BaseTopic` (default `udonmqtt`) is the topic space the world may use. Every topic the world subscribes or publishes to, and the presence topic, must start with it.
+The README of [UdonMQTT-Bridge](https://github.com/Eurofurence-VR/UdonMQTT-Bridge) describes all of its settings. One of them matters for the world: `BaseTopic` (default `udonmqtt`) is the topic space the world may use. Every topic the world subscribes or publishes to, and the presence topic, must start with it.
 
-### 3. MIDI ingress in the world
+### MIDI ingress in the world
 
 The manager prefab needs nothing for MIDI: its child `MIDI Ingress` holds `UdonMQTTMidiIngress` and a VRC Midi Listener (Note On, Note Off, CC) pointing at it. A manager built by hand needs the same pair on any object; `mqttManager` may stay empty when that object sits under the manager. The client that runs the bridge must start VRChat with `--midi=<port>`; see the Bridge README.
 
@@ -73,11 +175,11 @@ Throughput follows the frame rate: one frame of up to 147 bytes per rendered fra
 
 Read-only counters for panels: `FramesOk`, `FramesBad`, `FramesDuplicate`, `LinesOk`, `LinesBad`, `BytesOk`, `LastLineBytes`, `LastSeq`.
 
-### 4. Who runs the bridge
+### Who runs the bridge
 
 Only a whitelisted client sends commands and receives messages. Without a security manager, the manager's GameObject is disabled on join for everyone else, and every whitelisted player present is a bridge at the same time. With a security manager, the object stays active for everyone and exactly one whitelisted client is the bridge; the role moves when that player leaves or a manager chooses another.
 
-### 5. Security manager (optional)
+### Security manager (optional)
 
 `OTT Labs -> UdonMQTT -> Add Security Manager To Scene` drops **UdonMQTT Security Manager.prefab** into the scene and sets `securityManager` on every `UdonMQTTManager` in it (or do both by hand). Inspector:
 
@@ -201,7 +303,7 @@ Every command line starts with `[UdonMQTT]`. `<key>` is the connection key from 
 | `[UdonMQTT] MNAK <seq>` | MIDI frame `seq` arrived incomplete or corrupt: send it again. |
 | `[UdonMQTT] MRDY <seq> <id>` | Answer to MIDI query `id`: `seq` is the last accepted frame (-1 = none). |
 
-Topics and payloads are written as text, one log byte per byte of plain text. Escapes keep every argument free of spaces, control characters and anything a reader could take for a line break (Unicode's mandatory breaks LF, VT, FF, CR, NEL, LS and PS), so one log line is always one command: `\\` backslash, `\s` space, `\n` `\r` `\t`, `\xHH` the other C0 controls, DEL and the C1 controls, ` ` ` ` the line and paragraph separators, `\e` an empty argument. Printable characters, Unicode included, stay as they are (VRChat writes its log as UTF-8). Example: `[UdonMQTT] k7q2-ab12cd34 PUB udonmqtt/lamp/state on\s(dimmed)`.
+Topics and payloads are written as text, one log byte per byte of plain text. Escapes keep every argument free of spaces, control characters and anything a reader could take for a line break (Unicode's mandatory breaks LF, VT, FF, CR, NEL, LS and PS), so one log line is always one command: `\\` backslash, `\s` space, `\n` `\r` `\t`, `\xHH` the other C0 controls, DEL and the C1 controls, `\u2028` `\u2029` the line and paragraph separators, `\e` an empty argument. Printable characters, Unicode included, stay as they are (VRChat writes its log as UTF-8). Example: `[UdonMQTT] k7q2-ab12cd34 PUB udonmqtt/lamp/state on\s(dimmed)`.
 
 An idle world writes one `PING` about every 10 s plus one `MACK` per answer: about 0.7 KB of log a minute.
 
@@ -271,7 +373,7 @@ Less log per message, for a client that is not slowed down by its own log. Needs
 
 ### 2.5.0
 
-- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app sends TB2 lines over a virtual MIDI port (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`. See [MIDI ingress in the world](#3-midi-ingress-in-the-world).
+- **MIDI ingress** (`UdonMQTTMidiIngress`): the helper app sends TB2 lines over a virtual MIDI port (VRChat started with `--midi=<port>`, UdonMQTT-Bridge 1.4+). Checked frames of at most 64 events, acknowledged in the log (`MACK` / `MNAK` / `MRDY`). The Manager prefab carries it on its new child `MIDI Ingress`. See [MIDI ingress in the world](#midi-ingress-in-the-world).
 - `UdonMQTTManager._u_IngestContainer(string)`: feeds a decoded TB2 line from another ingress into the record parser (active ingress client only).
 - `_u_MQTTSubscribe` accepts the slot's own requester again. Consumers re-subscribe in `_u_HelperReconnected`; before, that call was refused for the still-held slot, so a world needed a rejoin after a helper restart.
 
